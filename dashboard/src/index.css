@@ -1,0 +1,194 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+:root {
+  /* Campar by GalaxIA — Exact Canva Brand Identity Tokens */
+  --color-brand-primary: #384438;
+  --color-brand-primary-hover: #2c342c;
+  --color-brand-secondary: #4d614a;
+  --color-brand-cream: #f4f0e8;
+  --color-brand-sage: #7c8478;
+  --color-brand-accent: #b8862b;
+  --color-brand-accent-soft: #f3ead6;
+
+  /* Warm Parchment & Sierra Surfaces */
+  --color-surface: #f4f0e8;
+  --color-surface-card: #fbf9f5;
+  --color-surface-muted: #e9e3d8;
+  --color-border: #d6cfc2;
+  --color-ink: #2c342c;
+  --color-ink-muted: #5c665a;
+
+  /* Semantic Risk & Audit Tokens */
+  --color-risk-low: #386641;
+  --color-risk-medium: #c88a1e;
+  --color-risk-high: #b9382c;
+  --color-audit-ok: #386641;
+  --color-audit-review: #c88a1e;
+
+  /* Fluid Motion Curves (Critically Damped, GPU-composited) */
+  --ease-fluid: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snappy: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Operate-mode Typography System:
+     - Brand serif (--font-brand) reserved strictly for the Campar wordmark & h1 display titles.
+     - Geometric sans (--font-sans) with lining tabular numerals for all UI headings, cards, KPIs & tables. */
+  --font-brand: 'Playfair Display', Georgia, 'Times New Roman', serif;
+  --font-display: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+  margin: 0;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  -webkit-tap-highlight-color: transparent;
+}
+
+::selection {
+  background-color: var(--color-brand-primary);
+  color: var(--color-brand-cream);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand-primary);
+  outline-offset: 2px;
+}
+
+/* Crisp optically-centered sans + lining tabular numerals for UI headings & KPI metrics */
+h2,
+h3,
+h4 {
+  font-family: var(--font-sans);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.015em;
+}
+
+/* Brand serif reserved strictly for hero h1 and the Campar wordmark */
+h1,
+h1.font-display,
+.font-brand {
+  font-family: var(--font-brand);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+table,
+dd {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.campar-wordmark-ar {
+  color: rgba(244, 240, 232, 0.32);
+  -webkit-text-stroke: 0.75px #f4f0e8;
+}
+
+/* Fluid GPU-composited motion utilities */
+@keyframes camparViewEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes camparBackdropEnter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes camparSheetEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-view-enter {
+  animation: camparViewEnter 240ms var(--ease-fluid) both;
+}
+
+.animate-backdrop-enter {
+  animation: camparBackdropEnter 200ms var(--ease-fluid) both;
+}
+
+.animate-sheet-enter {
+  animation: camparSheetEnter 280ms var(--ease-fluid) both;
+}
+
+.press-fluid {
+  touch-action: manipulation;
+  transition:
+    transform 120ms var(--ease-snappy),
+    background-color 180ms var(--ease-fluid),
+    color 180ms var(--ease-fluid),
+    border-color 180ms var(--ease-fluid),
+    box-shadow 180ms var(--ease-fluid),
+    opacity 150ms var(--ease-fluid);
+}
+
+.press-fluid:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.card-fluid {
+  transition:
+    transform 220ms var(--ease-fluid),
+    box-shadow 220ms var(--ease-fluid),
+    border-color 180ms var(--ease-fluid);
+}
+
+@media (hover: hover) {
+  .card-fluid:hover {
+    transform: translate3d(0, -2px, 0);
+    box-shadow: 0 10px 24px -14px rgba(44, 52, 44, 0.24);
+  }
+}
+
+.drawer-grid {
+  display: grid;
+  transition:
+    grid-template-rows 260ms var(--ease-fluid),
+    opacity 200ms var(--ease-fluid);
+}
+
+.leaflet-container {
+  font-family: var(--font-sans);
+  z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-view-enter,
+  .animate-backdrop-enter,
+  .animate-sheet-enter {
+    animation: none !important;
+  }
+  .press-fluid,
+  .card-fluid,
+  .drawer-grid {
+    transition: none !important;
+  }
+  .card-fluid:hover,
+  .press-fluid:active {
+    transform: none !important;
+  }
+}
