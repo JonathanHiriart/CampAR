@@ -458,7 +458,7 @@ class TestApifyActorSchemas:
         with open(actor_json_path, encoding="utf-8") as f:
             data = json.load(f)
         assert data.get("actorSpecification") == 1
-        assert data.get("name") == "terrascout-georadar-actor"
+        assert data.get("name") == "campar-georadar-actor"
         assert "inputSchema" in data
         assert "outputSchema" in data
         assert "storages" in data
