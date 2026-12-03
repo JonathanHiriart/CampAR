@@ -1,6 +1,6 @@
 {
     "$schema": "https://apify.com/schemas/v1/input.ide.json",
-    "title": "TerraScout AI — APIFY EDA Input",
+    "title": "CampAR — APIFY EDA Input",
     "type": "object",
     "schemaVersion": 1,
     "properties": {

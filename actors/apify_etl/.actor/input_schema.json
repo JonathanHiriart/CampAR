@@ -1,6 +1,6 @@
 {
     "$schema": "https://apify.com/schemas/v1/input.ide.json",
-    "title": "TerraScout AI — APIFY ETL Input",
+    "title": "CampAR — APIFY ETL Input",
     "type": "object",
     "schemaVersion": 1,
     "properties": {

@@ -1,14 +1,14 @@
 {
     "$schema": "https://apify.com/schemas/v1/actor.ide.json",
     "actorSpecification": 1,
-    "name": "terrascout-ml-actor",
-    "title": "TerraScout AI - Actor 3: APIFY ML (Inferencia)",
+    "name": "campar-ml-actor",
+    "title": "CampAR — Actor 3: APIFY ML (Inferencia)",
     "description": "Actor de Machine Learning solo inferencia (Producto 2) que consume dataset_limpio.csv desde APIFY ETL, carga terrascout_pipeline.pkl pre-entrenado sobre log(precio_m2_usd), detecta oportunidades de arbitraje con reglas de negocio desacopladas y publica predicciones + métricas.",
     "version": "1.0",
     "buildTag": "latest",
     "meta": {
         "templateId": "python-start",
-        "generatedBy": "terrascout-ai"
+        "generatedBy": "campar"
     },
     "inputSchema": "./input_schema.json",
     "outputSchema": "./output_schema.json",
