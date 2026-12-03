@@ -1,6 +1,6 @@
 {
     "$schema": "https://apify.com/schemas/v1/input.ide.json",
-    "title": "TerraScout AI — Scraper de Terrenos & Análisis NLP de Servicios",
+    "title": "CampAR — Scraper de Terrenos & Análisis NLP de Servicios",
     "type": "object",
     "schemaVersion": 1,
     "properties": {
@@ -173,7 +173,7 @@
                 "none"
             ],
             "enumTitles": [
-                "Español (TerraScout stopwords)",
+                "Español (CampAR stopwords)",
                 "Inglés (scikit-learn)",
                 "Ninguna"
             ],

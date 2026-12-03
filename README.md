@@ -79,12 +79,12 @@ Capstone/
 
 Todos los actores cumplen las reglas de diseño Apify R1–R4 (`my_actor/main.py` puro sin lógica pesada ni loops, lectura/escritura por SDK Apify y fallback local).
 
-| Actor | Código | Input Schema | Output Schema | Cómo correrlo |
-| :--- | :--- | :--- | :--- | :--- |
-| **Scraper (`terrascout_actor`)** | [`terrascout_actor/my_actor/main.py`](./terrascout_actor/my_actor/main.py) | [`input_schema.json`](./terrascout_actor/.actor/input_schema.json) | [`output_schema.json`](./terrascout_actor/.actor/output_schema.json) | `cd terrascout_actor && apify run` |
-| **Actor 1: ETL (`ypvpGbmD1vpqraNXA`)** | [`actors/apify_etl/my_actor/main.py`](./actors/apify_etl/my_actor/main.py) | [`input_schema.json`](./actors/apify_etl/.actor/input_schema.json) | [`output_schema.json`](./actors/apify_etl/.actor/output_schema.json) | `cd actors/apify_etl && apify run` |
-| **Actor 2: EDA (`YZH8ti7zjLt6410Hx`)** | [`actors/apify_eda/my_actor/main.py`](./actors/apify_eda/my_actor/main.py) | [`input_schema.json`](./actors/apify_eda/.actor/input_schema.json) | [`output_schema.json`](./actors/apify_eda/.actor/output_schema.json) | `cd actors/apify_eda && apify run` |
-| **Actor 3: Inferencia ML ([`9bGh3PnH5lMWm3cjc`](https://console.apify.com/actors/9bGh3PnH5lMWm3cjc))** | [`actors/apify_ml/my_actor/main.py`](./actors/apify_ml/my_actor/main.py) | [`input_schema.json`](./actors/apify_ml/.actor/input_schema.json) | [`output_schema.json`](./actors/apify_ml/.actor/output_schema.json) | `cd actors/apify_ml && apify run` |
+| Actor | Código | Documentación pública | Input Schema | Output Schema | Cómo correrlo |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Scraper (`campar-georadar-actor`)** | [`terrascout_actor/my_actor/main.py`](./terrascout_actor/my_actor/main.py) | [`README.md`](./terrascout_actor/README.md) | [`input_schema.json`](./terrascout_actor/.actor/input_schema.json) | [`output_schema.json`](./terrascout_actor/.actor/output_schema.json) | `cd terrascout_actor && apify run` |
+| **Actor 1: ETL (`campar-etl-actor` / `ypvpGbmD1vpqraNXA`)** | [`actors/apify_etl/my_actor/main.py`](./actors/apify_etl/my_actor/main.py) | [`README.md`](./actors/apify_etl/README.md) | [`input_schema.json`](./actors/apify_etl/.actor/input_schema.json) | [`output_schema.json`](./actors/apify_etl/.actor/output_schema.json) | `cd actors/apify_etl && apify run` |
+| **Actor 2: EDA (`campar-eda-actor` / `YZH8ti7zjLt6410Hx`)** | [`actors/apify_eda/my_actor/main.py`](./actors/apify_eda/my_actor/main.py) | [`README.md`](./actors/apify_eda/README.md) | [`input_schema.json`](./actors/apify_eda/.actor/input_schema.json) | [`output_schema.json`](./actors/apify_eda/.actor/output_schema.json) | `cd actors/apify_eda && apify run` |
+| **Actor 3: Inferencia ML (`campar-ml-actor` / [`9bGh3PnH5lMWm3cjc`](https://console.apify.com/actors/9bGh3PnH5lMWm3cjc))** | [`actors/apify_ml/my_actor/main.py`](./actors/apify_ml/my_actor/main.py) | [`README.md`](./actors/apify_ml/README.md) | [`input_schema.json`](./actors/apify_ml/.actor/input_schema.json) | [`output_schema.json`](./actors/apify_ml/.actor/output_schema.json) | `cd actors/apify_ml && apify run` |
 
 ---
 

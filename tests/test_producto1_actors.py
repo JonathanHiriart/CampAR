@@ -29,10 +29,17 @@ from src.run_producto1_pipeline import (  # noqa: E402
 
 class TestActorsEstructuraApify:
     def test_archivos_requeridos_etl_y_eda(self):
+        expected_names = {
+            "apify_etl": "campar-etl-actor",
+            "apify_eda": "campar-eda-actor",
+        }
         for actor_dir in (REPO_ROOT / "actors" / "apify_etl", REPO_ROOT / "actors" / "apify_eda"):
             assert (actor_dir / "Dockerfile").is_file()
             assert (actor_dir / "requirements.txt").is_file()
+            assert (actor_dir / "README.md").is_file()
             assert (actor_dir / ".actor" / "actor.json").is_file()
+            actor_meta = json.loads((actor_dir / ".actor" / "actor.json").read_text(encoding="utf-8"))
+            assert actor_meta.get("name") == expected_names[actor_dir.name]
             assert (actor_dir / ".actor" / "input_schema.json").is_file()
             assert (actor_dir / ".actor" / "dataset_schema.json").is_file()
             assert (actor_dir / ".actor" / "output_schema.json").is_file()

@@ -29,7 +29,7 @@ Esta carpeta contiene los flujos listos para importar en **n8n** que orquestan l
 2. Importá [`workflows/n8n_producto2_terrascout.json`](./n8n_producto2_terrascout.json) en **n8n**.
 3. En el nodo **`Config`**, completá:
    * `apify_token`: tu token de Apify.
-   * `apify_ml_actor_id`: el ID devuelto por Apify al desplegar `terrascout-ml-actor` (ya desplegado en Apify Cloud como `9bGh3PnH5lMWm3cjc`).
+   * `apify_ml_actor_id`: el ID devuelto por Apify al desplegar `campar-ml-actor` (ya desplegado en Apify Cloud como `9bGh3PnH5lMWm3cjc`).
    * `model_pkl_url`: pegá la URL pública de `models/terrascout_pipeline.pkl` (el modelo pre-entrenado con `src/training.py`) para que el Actor 3 ejecute únicamente inferencia en la nube.
    * `google_sheet_id` y `google_sheet_tab` (por defecto `Oportunidades_ML`).
 4. *(Opcional — Alerta Telegram/Email)*: agregá un nodo **Telegram** o **Gmail** al final leyendo el campo `resumen_telegram` publicado en `metricas_producto2.json` del Key-Value Store del Actor 3.

@@ -43,7 +43,10 @@ class TestActorMLEstructuraYReglasR1aR4:
         actor_dir = REPO_ROOT / "actors" / "apify_ml"
         assert (actor_dir / "Dockerfile").is_file()
         assert (actor_dir / "requirements.txt").is_file()
+        assert (actor_dir / "README.md").is_file()
         assert (actor_dir / ".actor" / "actor.json").is_file()
+        actor_meta = json.loads((actor_dir / ".actor" / "actor.json").read_text(encoding="utf-8"))
+        assert actor_meta.get("name") == "campar-ml-actor"
         assert (actor_dir / ".actor" / "input_schema.json").is_file()
         assert (actor_dir / ".actor" / "dataset_schema.json").is_file()
         assert (actor_dir / ".actor" / "output_schema.json").is_file()

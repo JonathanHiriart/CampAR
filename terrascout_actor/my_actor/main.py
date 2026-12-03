@@ -14,7 +14,7 @@ async def main() -> None:
     """Orquesta entradas/salidas vía SDK Apify delegando la lógica a `nlp_analysis`."""
     async with Actor:
         actor_input = await Actor.get_input() or {}
-        await Actor.set_status_message("TerraScout Actor: cargando configuración y ejecutando pipeline...")
+        await Actor.set_status_message("CampAR GeoRadar Actor: cargando configuración y ejecutando pipeline...")
 
         store = await Actor.open_key_value_store()
         precomputed_topics = None

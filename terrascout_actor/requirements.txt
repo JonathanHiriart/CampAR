@@ -1,4 +1,4 @@
-# TerraScout AI Apify Actor dependencies
+# CampAR Apify Actor dependencies
 apify >= 4.0.0, < 5.0.0
 numpy >= 1.26.0
 pandas >= 2.0.0
