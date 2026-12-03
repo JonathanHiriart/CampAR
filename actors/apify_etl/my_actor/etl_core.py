@@ -89,7 +89,7 @@ class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
         return new_req
 
 
-def _http_get_bytes(url: str, timeout: int = 60, user_agent: str = "TerraScout-ETL-Actor/1.0") -> bytes:
+def _http_get_bytes(url: str, timeout: int = 60, user_agent: str = "CampAR-ETL-Actor/1.0") -> bytes:
     """Descarga bytes vía HTTP(S) evitando reenviar Authorization tras redirecciones."""
     headers = {"User-Agent": user_agent}
     apify_tok = os.getenv("APIFY_TOKEN")
