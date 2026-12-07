@@ -41,12 +41,6 @@
               "type": "string"
             },
             {
-              "id": "demo-cfg-model-url",
-              "name": "model_pkl_url",
-              "value": "https://drive.google.com/file/d/1YoZGlO8xtmxy9NMwSjIPJfNS8dZZF85t/view",
-              "type": "string"
-            },
-            {
               "id": "demo-cfg-sheet-id",
               "name": "google_sheet_id",
               "value": "1BNlgTgqtFIZQzcURtSuhogBMGLJ760-801peRsZrGvI",
@@ -62,6 +56,18 @@
               "id": "demo-cfg-tab-p2",
               "name": "google_sheet_tab_ml",
               "value": "Oportunidades_ML",
+              "type": "string"
+            },
+            {
+              "id": "demo-cfg-rules-json",
+              "name": "rules_json",
+              "value": "{\"version\":\"1.0.0\",\"proyecto\":\"CampAR\",\"tipo_cambio_ars_usd\":1280.0,\"filtros_terreno\":{\"superficie_minima_m2\":500.0,\"superficie_maxima_m2\":20000.0,\"pendiente_alerta_grados\":12.0,\"pendiente_critica_grados\":18.0,\"distancia_segura_rio_m\":80.0},\"arbitraje\":{\"umbral_descuento_minimo_pct\":0.2,\"umbral_gap_sospechoso_pct\":0.5,\"excluir_riesgo_alto\":true},\"modelo_ml\":{\"target_column\":\"precio_m2_usd\",\"target_log_transform\":true,\"test_size\":0.2,\"random_state\":42,\"cv_folds\":5,\"stratify_column\":\"valle_corredor\",\"feature_columns\":[\"superficie_m2\",\"lat_eff\",\"lon_eff\",\"score_servicios\",\"tiene_escritura\",\"tiene_arboleda\",\"tiene_rio\",\"pendiente_media_grados\",\"ndvi_sombra_verano\",\"distancia_rio_m\",\"campings_5km\",\"distancia_camping_min_km\",\"nps_proxy_zona\",\"valle_corredor\",\"barrio_localidad\"],\"categorical_columns\":[\"valle_corredor\",\"barrio_localidad\"]},\"segmentacion_superficie\":{\"cortes_m2\":[1000.0,3000.0,10000.0],\"etiquetas\":[\"<= 1.000 m2\",\"1.001 - 3.000 m2\",\"3.001 - 10.000 m2\",\"> 10.000 m2\"],\"orden_riesgo\":{\"BAJO\":1,\"MEDIO\":2,\"ALTO\":3},\"minimo_muestra_segmento\":5},\"seguridad\":{\"ocultar_pii_en_salidas\":true},\"nlp_params\":{\"fuzzy_threshold\":85,\"fuzzy_scorer\":\"WRatio\",\"top_topics\":4,\"n_clusters\":0,\"n_terms\":5,\"n_examples\":3},\"palabras_clave_servicios\":[\"agua corriente\",\"luz electrica\",\"escritura\",\"arboleda\",\"asfalto\",\"gas natural\",\"alambrado\",\"rio\",\"inundable\"],\"stop_words_es\":[\"de\",\"la\",\"que\",\"el\",\"en\",\"y\",\"a\",\"los\",\"del\",\"se\",\"las\",\"por\",\"un\",\"para\",\"con\",\"no\",\"una\",\"su\",\"al\",\"lo\",\"como\",\"mas\",\"pero\",\"sus\",\"le\",\"ya\",\"o\",\"este\",\"si\",\"porque\",\"esta\",\"entre\",\"cuando\",\"muy\",\"sin\",\"sobre\",\"también\",\"me\",\"hasta\",\"hay\",\"donde\",\"quien\",\"desde\",\"todo\",\"nos\",\"durante\",\"todos\",\"uno\",\"les\",\"ni\",\"contra\",\"otros\",\"ese\",\"eso\",\"ante\",\"ellos\",\"e\",\"esto\",\"mi\",\"antes\",\"algunos\",\"que\",\"unos\",\"yo\",\"otro\",\"otras\",\"otra\",\"el\",\"tanto\",\"esa\",\"estos\",\"mucho\",\"quienes\",\"nada\",\"muchos\",\"cual\",\"poco\",\"ella\",\"estar\",\"estas\",\"algunas\",\"algo\",\"nosotros\"],\"localidades_catalogo\":{\"Santa Rosa de Calamuchita\":{\"id_localidad\":\"CAL-01\",\"valle_corredor\":\"Valle de Calamuchita\",\"precio_base_m2_usd\":32.0,\"alias\":[\"Santa Rosa\",\"Santa Rosa De Calamuchita\",\"Sta Rosa\",\"Sta. Rosa de Calamuchita\",\"Sta Rosa Calamuchita\"]},\"Villa General Belgrano\":{\"id_localidad\":\"CAL-02\",\"valle_corredor\":\"Valle de Calamuchita\",\"precio_base_m2_usd\":42.0,\"alias\":[\"VGB\",\"Villa Gral Belgrano\",\"Villa Gral. Belgrano\",\"V. Gral Belgrano\",\"General Belgrano\"]},\"La Cumbrecita\":{\"id_localidad\":\"CAL-03\",\"valle_corredor\":\"Valle de Calamuchita\",\"precio_base_m2_usd\":48.0,\"alias\":[\"Cumbrecita\",\"La Cumbrecita Cordoba\",\"Cumbrecita Calamuchita\"]},\"Villa Rumipal\":{\"id_localidad\":\"CAL-04\",\"valle_corredor\":\"Valle de Calamuchita\",\"precio_base_m2_usd\":24.0,\"alias\":[\"Rumipal\",\"V. Rumipal\",\"Villa Rumipal Calamuchita\"]},\"Villa del Dique\":{\"id_localidad\":\"CAL-05\",\"valle_corredor\":\"Valle de Calamuchita\",\"precio_base_m2_usd\":25.0,\"alias\":[\"Villa Del Dique\",\"V. Del Dique\",\"V. del Dique\",\"Villa Dique\"]},\"Embalse\":{\"id_localidad\":\"CAL-06\",\"valle_corredor\":\"Valle de Calamuchita\",\"precio_base_m2_usd\":22.0,\"alias\":[\"Embalse Rio Tercero\",\"Embalse Calamuchita\",\"Embalse de Rio Tercero\"]},\"Los Reartes\":{\"id_localidad\":\"CAL-07\",\"valle_corredor\":\"Valle de Calamuchita\",\"precio_base_m2_usd\":35.0,\"alias\":[\"Reartes\",\"Los Reartes Calamuchita\",\"Villa Los Reartes\"]},\"Villa Yacanto\":{\"id_localidad\":\"CAL-08\",\"valle_corredor\":\"Valle de Calamuchita\",\"precio_base_m2_usd\":26.0,\"alias\":[\"Yacanto\",\"Yacanto de Calamuchita\",\"Villa Yacanto de Calamuchita\",\"V. Yacanto\"]},\"Villa Carlos Paz\":{\"id_localidad\":\"PUN-01\",\"valle_corredor\":\"Valle de Punilla\",\"precio_base_m2_usd\":48.0,\"alias\":[\"Carlos Paz\",\"VCP\",\"Villa Carlos Paz Centro\",\"V. Carlos Paz\"]},\"Cosquin\":{\"id_localidad\":\"PUN-02\",\"valle_corredor\":\"Valle de Punilla\",\"precio_base_m2_usd\":25.0,\"alias\":[\"Cosquín\",\"Cosquin Punilla\",\"Ciudad de Cosquin\"]},\"La Falda\":{\"id_localidad\":\"PUN-03\",\"valle_corredor\":\"Valle de Punilla\",\"precio_base_m2_usd\":32.0,\"alias\":[\"Falda\",\"La Falda Punilla\",\"Villa La Falda\"]},\"Villa Giardino\":{\"id_localidad\":\"PUN-04\",\"valle_corredor\":\"Valle de Punilla\",\"precio_base_m2_usd\":30.0,\"alias\":[\"Giardino\",\"V. Giardino\",\"Villa Giardino Punilla\"]},\"La Cumbre\":{\"id_localidad\":\"PUN-05\",\"valle_corredor\":\"Valle de Punilla\",\"precio_base_m2_usd\":38.0,\"alias\":[\"Cumbre\",\"La Cumbre Punilla\"]},\"Capilla del Monte\":{\"id_localidad\":\"PUN-06\",\"valle_corredor\":\"Valle de Punilla\",\"precio_base_m2_usd\":27.0,\"alias\":[\"Capilla Del Monte\",\"Capilla Monte\",\"Uritorco Capilla del Monte\"]},\"Tanti\":{\"id_localidad\":\"PUN-07\",\"valle_corredor\":\"Valle de Punilla\",\"precio_base_m2_usd\":24.0,\"alias\":[\"Tanti Punilla\",\"Villa Tanti\"]},\"Huerta Grande\":{\"id_localidad\":\"PUN-08\",\"valle_corredor\":\"Valle de Punilla\",\"precio_base_m2_usd\":23.0,\"alias\":[\"Huerta Grande Punilla\",\"La Huerta Grande\"]}}}",
+              "type": "string"
+            },
+            {
+              "id": "demo-cfg-topo-csv",
+              "name": "topo_csv_text",
+              "value": "id_localidad,valle_corredor,barrio_localidad,latitud_centroide,longitud_centroide,altitud_msnm,pendiente_media_grados,ndvi_sombra_verano,distancia_rio_m,distancia_ruta_asfalto_km,riesgo_ambiental,fuente_satelital\nCAL-01,Valle de Calamuchita,Santa Rosa de Calamuchita,-32.0694,-64.5367,585.0,7.2,0.64,65.0,0.3,MEDIO,NASA SRTM 30m / MODIS NDVI / IGN\nCAL-02,Valle de Calamuchita,Villa General Belgrano,-31.9789,-64.5561,750.0,6.5,0.72,210.0,0.2,BAJO,NASA SRTM 30m / MODIS NDVI / IGN\nCAL-03,Valle de Calamuchita,La Cumbrecita,-31.8986,-64.7739,1450.0,16.8,0.76,95.0,1.2,MEDIO,NASA SRTM 30m / MODIS NDVI / IGN\nCAL-04,Valle de Calamuchita,Villa Rumipal,-32.1892,-64.4828,500.0,4.2,0.52,180.0,0.5,BAJO,NASA SRTM 30m / MODIS NDVI / IGN\nCAL-05,Valle de Calamuchita,Villa del Dique,-32.1764,-64.4550,510.0,5.1,0.55,160.0,0.4,BAJO,NASA SRTM 30m / MODIS NDVI / IGN\nCAL-06,Valle de Calamuchita,Embalse,-32.1817,-64.4183,495.0,3.8,0.48,140.0,0.2,BAJO,NASA SRTM 30m / MODIS NDVI / IGN\nCAL-07,Valle de Calamuchita,Los Reartes,-31.9183,-64.5772,780.0,8.4,0.68,72.0,0.8,MEDIO,NASA SRTM 30m / MODIS NDVI / IGN\nCAL-08,Valle de Calamuchita,Villa Yacanto,-32.1067,-64.7547,1180.0,14.2,0.65,280.0,2.1,MEDIO,NASA SRTM 30m / MODIS NDVI / IGN\nPUN-01,Valle de Punilla,Villa Carlos Paz,-31.4241,-64.4978,650.0,5.8,0.50,110.0,0.1,BAJO,NASA SRTM 30m / MODIS NDVI / IGN\nPUN-02,Valle de Punilla,Cosquin,-31.2458,-64.4650,720.0,8.1,0.54,58.0,0.2,ALTO,NASA SRTM 30m / MODIS NDVI / IGN\nPUN-03,Valle de Punilla,La Falda,-31.0897,-64.4892,934.0,10.2,0.61,230.0,0.3,BAJO,NASA SRTM 30m / MODIS NDVI / IGN\nPUN-04,Valle de Punilla,Villa Giardino,-31.0450,-64.4756,970.0,8.9,0.66,310.0,0.4,BAJO,NASA SRTM 30m / MODIS NDVI / IGN\nPUN-05,Valle de Punilla,La Cumbre,-30.9822,-64.4914,1140.0,11.5,0.69,420.0,0.5,BAJO,NASA SRTM 30m / MODIS NDVI / IGN\nPUN-06,Valle de Punilla,Capilla del Monte,-30.8603,-64.5261,980.0,13.8,0.58,190.0,0.6,MEDIO,NASA SRTM 30m / MODIS NDVI / IGN\nPUN-07,Valle de Punilla,Tanti,-31.3578,-64.5889,840.0,12.3,0.59,48.0,0.7,ALTO,NASA SRTM 30m / MODIS NDVI / IGN\nPUN-08,Valle de Punilla,Huerta Grande,-31.0747,-64.4897,950.0,9.5,0.62,290.0,0.3,BAJO,NASA SRTM 30m / MODIS NDVI / IGN\n",
               "type": "string"
             }
           ]
@@ -104,6 +110,22 @@
     },
     {
       "parameters": {
+        "operation": "binaryToPropery",
+        "binaryPropertyName": "data",
+        "destinationKey": "raw_workbook_b64",
+        "options": {}
+      },
+      "id": "b64-prep-raw-workbook",
+      "name": "0B. Preparar Raw B64",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -264,
+        -160
+      ]
+    },
+    {
+      "parameters": {
         "method": "POST",
         "url": "https://api.apify.com/v2/acts/ypvpGbmD1vpqraNXA/run-sync?outputRecordKey=dataset_limpio.csv",
         "sendHeaders": true,
@@ -117,7 +139,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ raw_workbook_url: $json.webViewLink || ('https://docs.google.com/spreadsheets/d/' + $('Config').first().json.drive_raw_file_id + '/edit') }) }}",
+        "jsonBody": "={{ JSON.stringify({ raw_workbook_b64: $('0B. Preparar Raw B64').first().json.raw_workbook_b64 }) }}",
         "options": {
           "response": {
             "response": {
@@ -132,6 +154,22 @@
       "typeVersion": 4.2,
       "position": [
         -144,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "binaryPropertyName": "data",
+        "destinationKey": "dataset_limpio_csv",
+        "options": {}
+      },
+      "id": "csv-extract-limpio",
+      "name": "2B. Extraer Dataset Limpio CSV",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -16,
         -160
       ]
     },
@@ -176,7 +214,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ dataset_limpio_url: 'https://drive.google.com/file/d/' + $json.id + '/view', raw_workbook_url: $('0. DRIVE Data Raw').first().json.webViewLink || ('https://docs.google.com/spreadsheets/d/' + $('Config').first().json.drive_raw_file_id + '/edit'), top_oportunidades_limit: 250 }) }}",
+        "jsonBody": "={{ JSON.stringify({ dataset_limpio_csv: $('2B. Extraer Dataset Limpio CSV').first().json.dataset_limpio_csv, raw_workbook_b64: $('0B. Preparar Raw B64').first().json.raw_workbook_b64, top_oportunidades_limit: 250 }) }}",
         "options": {
           "response": {
             "response": {
@@ -680,7 +718,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ dataset_limpio_url: 'https://drive.google.com/file/d/' + $json.id + '/view', model_pkl_url: $('Config').first().json.model_pkl_url }) }}",
+        "jsonBody": "={{ JSON.stringify({ dataset_limpio_csv: $('2B. Extraer Dataset Limpio CSV').first().json.dataset_limpio_csv, rules_json: $('Config').first().json.rules_json, topo_csv_text: $('Config').first().json.topo_csv_text }) }}",
         "options": {
           "response": {
             "response": {
@@ -1429,7 +1467,7 @@
       "main": [
         [
           {
-            "node": "1. APIFY ETL",
+            "node": "0B. Preparar Raw B64",
             "type": "main",
             "index": 0
           }
@@ -1443,20 +1481,9 @@
             "node": "2. DRIVE Dataset Limpio",
             "type": "main",
             "index": 0
-          }
-        ]
-      ]
-    },
-    "2. DRIVE Dataset Limpio": {
-      "main": [
-        [
-          {
-            "node": "3A. APIFY EDA (Producto 1)",
-            "type": "main",
-            "index": 0
           },
           {
-            "node": "3B. APIFY ML (Producto 2 - Inferencia)",
+            "node": "2B. Extraer Dataset Limpio CSV",
             "type": "main",
             "index": 0
           }
@@ -1484,6 +1511,33 @@
           }
         ]
       ]
+    },
+    "0B. Preparar Raw B64": {
+      "main": [
+        [
+          {
+            "node": "1. APIFY ETL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2B. Extraer Dataset Limpio CSV": {
+      "main": [
+        [
+          {
+            "node": "3A. APIFY EDA (Producto 1)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "3B. APIFY ML (Producto 2 - Inferencia)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
@@ -1491,12 +1545,10 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "44282d79-b8a7-4359-a1e4-7a8b87c92eb9",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "d44263854f0ec998cd219bca7b8a6fa9a91681db047c3494a1c369032bac7e6c"
   },
   "nodeGroups": [],
-  "id": "5W4rIfX42nkyrn1T",
   "tags": []
 }
