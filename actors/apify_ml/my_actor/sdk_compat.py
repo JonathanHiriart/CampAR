@@ -144,7 +144,7 @@ async def resolve_ml_sdk_inputs(
     kv_store_id = str(inp.get("kv_store_id") or "").strip() or None
     default_store = await actor.open_key_value_store(id=kv_store_id)
 
-    for text_key in ("dataset_limpio_csv", "rules_json"):
+    for text_key in ("dataset_limpio_csv", "rules_json", "topo_csv_text"):
         raw = inp.get(text_key)
         if raw is not None and raw != "":
             sdk_texts[text_key] = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
@@ -152,7 +152,11 @@ async def resolve_ml_sdk_inputs(
     if inp.get("model_pkl_b64"):
         sdk_pkl_bytes = base64.b64decode(str(inp["model_pkl_b64"]))
 
-    for inp_k, dest_k in (("dataset_limpio_kv_key", "dataset_limpio_csv"), ("rules_json_kv_key", "rules_json")):
+    for inp_k, dest_k in (
+        ("dataset_limpio_kv_key", "dataset_limpio_csv"),
+        ("rules_json_kv_key", "rules_json"),
+        ("topo_csv_kv_key", "topo_csv_text"),
+    ):
         rec_key = str(inp.get(inp_k) or "").strip()
         if rec_key and dest_k not in sdk_texts:
             txt = _coerce_kv_text(await default_store.get_value(rec_key))
