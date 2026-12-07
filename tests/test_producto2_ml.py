@@ -33,8 +33,17 @@ from src.training import train_and_evaluate_hedonic_model  # noqa: E402
 def _get_clean_df() -> pd.DataFrame:
     csv_path = REPO_ROOT / "data" / "processed" / "dataset_limpio.csv"
     if csv_path.is_file():
-        return load_clean_dataset(str(csv_path))
-    df_clean, _ = run_etl_pipeline()
+        return load_clean_dataset(sdk_texts={"dataset_limpio_csv": csv_path.read_text(encoding="utf-8")})
+    raw_dir = REPO_ROOT / "data" / "raw"
+    df_clean, _ = run_etl_pipeline(
+        sdk_texts={
+            "ml_csv_text": (raw_dir / "mercadolibre_terrenos_calamuchita_punilla_raw.csv").read_text(encoding="utf-8"),
+            "campings_csv_text": (raw_dir / "campings_zona_real_raw.csv").read_text(encoding="utf-8"),
+            "places_csv_text": (raw_dir / "google_maps_campings_places_raw.csv").read_text(encoding="utf-8"),
+            "topo_csv_text": (REPO_ROOT / "data" / "aux_topografia_cordoba.csv").read_text(encoding="utf-8"),
+            "rules_json": (REPO_ROOT / "config" / "business_rules.json").read_text(encoding="utf-8"),
+        }
+    )
     return df_clean
 
 
@@ -96,7 +105,9 @@ class TestActorMLEstructuraYReglasR1aR4:
 
 class TestModeladoHedonicoYArbitraje:
     def test_entrenamiento_anti_leakage_y_pickle_roundtrip(self):
-        rules = load_business_rules(str(REPO_ROOT / "config" / "business_rules.json"))
+        rules = load_business_rules(
+            sdk_texts={"rules_json": (REPO_ROOT / "config" / "business_rules.json").read_text(encoding="utf-8")}
+        )
         df_clean = _get_clean_df()
         assert len(df_clean) == 894
 
@@ -189,7 +200,9 @@ class TestModeladoHedonicoYArbitraje:
         assert first_id not in set(out_inf["df_oportunidades"]["id_registro"].astype(str))
 
     def test_score_opportunities_soporta_dataframe_vacio(self):
-        rules = load_business_rules(str(REPO_ROOT / "config" / "business_rules.json"))
+        rules = load_business_rules(
+            sdk_texts={"rules_json": (REPO_ROOT / "config" / "business_rules.json").read_text(encoding="utf-8")}
+        )
         df_clean = _get_clean_df()
         res = train_and_evaluate_hedonic_model(df_clean, rules)
         empty_df = df_clean.iloc[0:0].copy()

@@ -6,7 +6,6 @@ Concentra toda la lógica de negocio separada de `main.py` (Regla R4):
 - split_sentences(content)
 - SentenceIndex
 - fuzzy_count(index, query, scorer_name, threshold)
-- topic_terms(centroid, terms, n)
 - find_topics(sentences, top_n, n_clusters, n_terms, n_examples, stop_words, extra_stop_words)
 - execute_terrascout_pipeline(actor_input, log, precomputed_topics)
 """
@@ -14,10 +13,9 @@ Concentra toda la lógica de negocio separada de `main.py` (Regla R4):
 from __future__ import annotations
 
 import difflib
-import os
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any
 
 try:
@@ -27,25 +25,6 @@ except ImportError:
     HAS_RAPIDFUZZ = False
     fuzz = None
     process = None
-
-try:
-    from my_actor.ml_scraper import (
-        scrape_all_mercadolibre_valleys,
-        scrape_mercadolibre_valley,
-    )
-except ImportError:
-    from .ml_scraper import (
-        scrape_all_mercadolibre_valleys,
-        scrape_mercadolibre_valley,
-    )
-
-try:
-    from my_actor.camping_scraper import scrape_all_real_campings
-except ImportError:
-    try:
-        from .camping_scraper import scrape_all_real_campings
-    except ImportError:
-        scrape_all_real_campings = None
 
 
 # ---------------------------------------------------------------- Constantes y Expresiones Regulares
@@ -171,6 +150,20 @@ def tokenize(text: str) -> list[str]:
     return [normalize(t) for t in TOKEN_RE.findall(str(text))]
 
 
+def _split_line_sentences(line: str) -> list[str]:
+    """Divide una línea de texto en oraciones no vacías."""
+    return [s.strip() for s in SENTENCE_SPLIT.split(line) if s.strip()]
+
+
+def _split_single_text(text: str) -> list[str]:
+    """Limpia HTML y extrae oraciones de un único texto."""
+    clean_text = re.sub(r"<[^>]+>", " ", str(text))
+    sentences: list[str] = []
+    for line in clean_text.splitlines():
+        sentences.extend(_split_line_sentences(line))
+    return sentences
+
+
 def split_sentences(content: dict[str, str] | list[str]) -> list[str]:
     """Divide oraciones respetando signos de puntuación (. ! ?) y limpiando tags HTML."""
     sentences: list[str] = []
@@ -182,15 +175,23 @@ def split_sentences(content: dict[str, str] | list[str]) -> list[str]:
         texts = [content]
 
     for text in texts:
-        if not text:
-            continue
-        clean_text = re.sub(r"<[^>]+>", " ", str(text))
-        for line in clean_text.splitlines():
-            sentences.extend(s.strip() for s in SENTENCE_SPLIT.split(line) if s.strip())
+        if text:
+            sentences.extend(_split_single_text(text))
     return sentences
 
 
 # ---------------------------------------------------------------- Índice de N-Gramas
+def _append_sentence_ngrams(
+    index: dict[str, list[int]],
+    toks: list[str],
+    sent_idx: int,
+    n: int,
+) -> None:
+    """Agrega los n-gramas de una oración al índice."""
+    for j in range(len(toks) - n + 1):
+        index[" ".join(toks[j:j + n])].append(sent_idx)
+
+
 class SentenceIndex:
     """Índice de n-gramas -> oraciones donde aparecen."""
 
@@ -204,8 +205,7 @@ class SentenceIndex:
         if n not in self._ngrams:
             index: dict[str, list[int]] = defaultdict(list)
             for i, toks in enumerate(self._tokens):
-                for j in range(len(toks) - n + 1):
-                    index[" ".join(toks[j:j + n])].append(i)
+                _append_sentence_ngrams(index, toks, i, n)
             self._ngrams[n] = dict(index)
         return self._ngrams[n]
 
@@ -267,18 +267,30 @@ def fuzzy_count(
     }
 
 
-# ---------------------------------------------------------------- Tópicos (TF-IDF + KMeans)
-def topic_terms(centroid: Any, terms: Any, n: int) -> list[str]:
-    """Términos de mayor peso del centroide sin redundancia unigrama/bigrama."""
-    picked: list[str] = []
-    for i in centroid.argsort()[::-1]:
-        if centroid[i] <= 0 or len(picked) >= n:
-            break
-        term = terms[i]
-        if any(term in p.split() or p in term.split() for p in picked):
-            continue
-        picked.append(term)
-    return picked
+# ---------------------------------------------------------------- Resumen Determinístico de Tópicos (Sin Entrenamiento)
+def _count_sentence_tokens(sent: str, stops: set[str], counts: Counter[str]) -> None:
+    """Acumula frecuencias de tokens informativos de una oración."""
+    for tok in tokenize(sent):
+        if tok not in stops and len(tok) > 1 and not tok.isdigit():
+            counts[tok] += 1
+
+
+def _build_topic_item(
+    rank: int,
+    terms: list[str],
+    docs: list[str],
+    n_examples: int,
+) -> dict[str, Any]:
+    """Arma un ítem de tópico usando coincidencia determinística de términos."""
+    term_set = set(terms)
+    matched = [doc for doc in docs if term_set.intersection(tokenize(doc))]
+    return {
+        "rank": rank,
+        "size": len(matched),
+        "share": round(len(matched) / max(len(docs), 1), 3),
+        "terms": terms,
+        "sentences": matched[:n_examples],
+    }
 
 
 def find_topics(
@@ -291,80 +303,60 @@ def find_topics(
     extra_stop_words: list[str] | None = None,
     log: Any = None,
 ) -> dict[str, Any]:
-    """Descubre tópicos latentes en oraciones usando TF-IDF + KMeans + silhouette_score."""
-    import numpy as np
-    from sklearn.cluster import KMeans
-    from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
-    from sklearn.metrics import silhouette_score
-
+    """Resume tópicos frecuentes sin entrenamiento ni dependencias de clustering."""
     docs = list(dict.fromkeys(s for s in sentences if len(tokenize(s)) >= MIN_SENTENCE_TOKENS))
     empty: dict[str, Any] = {"n_clusters": 0, "silhouette": None, "n_sentences": len(docs), "items": []}
     if len(docs) < 2:
         return empty
 
-    extra_stops = extra_stop_words or []
-    if stop_words == "spanish":
-        stops = set(SPANISH_STOP_WORDS)
-    elif stop_words == "english":
-        stops = set(ENGLISH_STOP_WORDS)
-    else:
-        stops = set()
-    stops |= {normalize(w) for w in extra_stops}
+    stops = set(SPANISH_STOP_WORDS) if stop_words == "spanish" else set()
+    stops |= {normalize(w) for w in (extra_stop_words or [])}
 
-    vectorizer = TfidfVectorizer(
-        preprocessor=normalize,
-        tokenizer=lambda s: [t for t in tokenize(s) if t not in stops and len(t) > 1 and not t.isdigit()],
-        token_pattern=None,
-        lowercase=False,
-        ngram_range=(1, 2),
-        sublinear_tf=True,
-        min_df=1,
-    )
-    try:
-        X = vectorizer.fit_transform(docs)
-    except ValueError:
+    counts: Counter[str] = Counter()
+    for doc in docs:
+        _count_sentence_tokens(doc, stops, counts)
+
+    if not counts:
         return empty
-    terms = vectorizer.get_feature_names_out()
 
-    def fit(k: int) -> tuple[Any, float | None]:
-        km_model = KMeans(n_clusters=k, n_init=10, random_state=42).fit(X)
-        sil_score = silhouette_score(X, km_model.labels_, metric="cosine") if 1 < k < len(docs) else None
-        return km_model, sil_score
+    target_k = max(1, min(n_clusters if n_clusters > 0 else top_n, MAX_AUTO_CLUSTERS))
+    ranked_terms = [term for term, _ in counts.most_common(target_k * max(1, n_terms))]
+    items: list[dict[str, Any]] = []
+    for idx in range(min(top_n, target_k)):
+        chunk = ranked_terms[idx * n_terms:(idx + 1) * n_terms]
+        if chunk:
+            items.append(_build_topic_item(len(items) + 1, chunk, docs, n_examples))
 
-    max_k = len(docs) - 1
-    if n_clusters <= 0:
-        upper = min(MAX_AUTO_CLUSTERS, max_k, max(top_n, int(np.sqrt(len(docs)))))
-        candidates = range(min(top_n, max_k), upper + 1)
-        fits = [fit(k) for k in candidates if k >= 2]
-        km, sil = max(fits, key=lambda f: f[1] if f[1] is not None else -1) if fits else fit(1)
-    else:
-        km, sil = fit(max(1, min(n_clusters, max_k)))
-
-    k = km.n_clusters
     if log is not None:
-        log.info(f"KMeans: {len(docs)} oraciones, {X.shape[1]} términos, k={k}, silhouette={sil}")
-
-    sizes = np.bincount(km.labels_, minlength=k)
-    distances = km.transform(X)
-
-    items = []
-    for c in np.argsort(-sizes)[:top_n]:
-        members = np.where(km.labels_ == c)[0]
-        closest = members[np.argsort(distances[members, c])][:n_examples]
-        items.append({
-            "size": int(sizes[c]),
-            "share": round(float(sizes[c]) / len(docs), 3),
-            "terms": topic_terms(km.cluster_centers_[c], terms, n_terms),
-            "sentences": [docs[i] for i in closest],
-        })
-    items = [{"rank": rank, **item} for rank, item in enumerate(items, 1)]
+        log.info(f"Tópicos por frecuencia: {len(docs)} oraciones, {len(items)} grupos.")
 
     return {
-        "n_clusters": int(k),
-        "silhouette": round(float(sil), 3) if sil is not None else None,
+        "n_clusters": len(items),
+        "silhouette": None,
         "n_sentences": len(docs),
         "items": items,
     }
+
+
+def _score_single_listing(
+    item: dict[str, Any],
+    text: str,
+    words: list[str],
+    scorer_name: str,
+    threshold: float,
+) -> dict[str, Any]:
+    """Calcula el conteo difuso de servicios para una publicación."""
+    item_index = SentenceIndex([text])
+    detected_services: list[str] = []
+    for word in words:
+        res = fuzzy_count(item_index, word, scorer_name=scorer_name, threshold=threshold)
+        if res["count"] > 0:
+            detected_services.append(word)
+
+    enhanced_item = dict(item)
+    enhanced_item["score_servicios"] = len(detected_services)
+    enhanced_item["servicios_detectados"] = detected_services
+    return enhanced_item
 
 
 def score_listings_infrastructure(
@@ -380,17 +372,9 @@ def score_listings_infrastructure(
     ]
     enhanced_listings: list[dict[str, Any]] = []
     for idx, item in enumerate(ml_listings):
-        item_index = SentenceIndex([listing_texts[idx]])
-        detected_services: list[str] = []
-        for word in words:
-            res = fuzzy_count(item_index, word, scorer_name=scorer_name, threshold=threshold)
-            if res["count"] > 0:
-                detected_services.append(word)
-
-        enhanced_item = dict(item)
-        enhanced_item["score_servicios"] = len(detected_services)
-        enhanced_item["servicios_detectados"] = detected_services
-        enhanced_listings.append(enhanced_item)
+        enhanced_listings.append(
+            _score_single_listing(item, listing_texts[idx], words, scorer_name, threshold)
+        )
     return enhanced_listings, listing_texts
 
 
@@ -399,13 +383,9 @@ def execute_terrascout_pipeline(
     log: Any,
     precomputed_topics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Ejecuta extracción real de Mercado Libre/Campings, scoring difuso y tópicos."""
-    calamuchita_url = actor_input.get("calamuchita_url") or "https://inmuebles.mercadolibre.com.ar/terrenos-lotes/cordoba/calamuchita/"
-    punilla_url = actor_input.get("punilla_url") or "https://inmuebles.mercadolibre.com.ar/terrenos-lotes/cordoba/punilla/"
-    alt_url = actor_input.get("url")
-    max_items_per_valley = int(actor_input.get("max_items_per_valley") or actor_input.get("max_items", 800))
-    max_pages_per_valley = int(actor_input.get("max_pages_per_valley", 20))
-    apify_token_env = actor_input.get("apify_token_env") or "APIFY_TOKEN"
+    """Ejecuta scoring difuso y resumen NLP exclusivamente sobre datos recibidos vía SDK."""
+    ml_listings = list(actor_input.get("listings") or actor_input.get("records") or [])
+    gmaps_reviews = list(actor_input.get("reviews") or [])
 
     words = actor_input.get("words") or ["agua", "luz", "escritura", "arboleda", "asfalto", "rio"]
     scorer_name = actor_input.get("scorer") or "ratio"
@@ -420,44 +400,8 @@ def execute_terrascout_pipeline(
     ]
 
     log.info(
-        f"Iniciando CampAR Scraper Actor (Real ML Scraper): "
-        f"max_items_per_valley={max_items_per_valley}, max_pages_per_valley={max_pages_per_valley}"
+        f"CampAR GeoRadar Actor (SDK puro): {len(ml_listings)} publicaciones, {len(gmaps_reviews)} reseñas."
     )
-
-    if alt_url and alt_url not in [calamuchita_url, punilla_url, "https://inmuebles.mercadolibre.com.ar/terrenos-lotes/cordoba/"]:
-        ml_listings = scrape_mercadolibre_valley(
-            base_url=alt_url,
-            valle_corredor="Córdoba",
-            max_items=max_items_per_valley * 2,
-            max_pages=max_pages_per_valley,
-        )
-    else:
-        valley_targets = {
-            "Valle de Calamuchita": calamuchita_url,
-            "Valle de Punilla": punilla_url,
-        }
-        ml_listings = scrape_all_mercadolibre_valleys(
-            urls_by_valley=valley_targets,
-            max_items_per_valley=max_items_per_valley,
-            max_pages_per_valley=max_pages_per_valley,
-        )
-
-    log.info(f"Mercado Libre: {len(ml_listings)} publicaciones reales extraídas.")
-
-    gmaps_reviews: list[dict[str, Any]] = []
-    if scrape_all_real_campings is not None:
-        try:
-            log.info("Invocando scrape_all_real_campings...")
-            c_res = scrape_all_real_campings(apify_token=os.getenv(apify_token_env, ""))
-            gmaps_reviews = c_res.get("gmaps_reviews", [])
-            log.info(
-                f"Camping scraper finalizado: {c_res.get('total_campings', 0)} campings, "
-                f"{len(gmaps_reviews)} reseñas Google Maps."
-            )
-        except Exception as exc:
-            log.warning(f"Error ejecutando camping_scraper: {exc}")
-    else:
-        log.info("camping_scraper no disponible en el entorno; continuando con publicaciones reales.")
 
     enhanced_listings, listing_texts = score_listings_infrastructure(
         ml_listings=ml_listings,
@@ -480,10 +424,6 @@ def execute_terrascout_pipeline(
                 stop_words=stop_words,
                 extra_stop_words=extra_stop_words,
                 log=log,
-            )
-            log.info(
-                f"Tópicos detectados ({topics_res.get('n_clusters', 0)} clusters): "
-                f"{len(topics_res.get('items', []))} items principales."
             )
 
     return {

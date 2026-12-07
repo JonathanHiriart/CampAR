@@ -36,20 +36,20 @@ except ImportError:
             if sp.is_dir():
                 sys.path.append(str(sp))
 
-from terrascout_actor.my_actor.camping_scraper import (
+from src.scrapers.camping_scraper import (
     crawl_full_gmaps_campings,
     load_localities_centroids,
     scrape_all_real_campings,
 )
-from terrascout_actor.my_actor.nlp_analysis import (
-    SentenceIndex,
-    find_topics,
-    fuzzy_count,
-    split_sentences,
-)
-from terrascout_actor.my_actor.ml_scraper import (
+from src.scrapers.ml_scraper import (
     enrich_listings_with_details,
     scrape_all_mercadolibre_valleys,
+)
+from src.scrapers.topic_clustering import find_topics
+from terrascout_actor.my_actor.nlp_analysis import (
+    SentenceIndex,
+    fuzzy_count,
+    split_sentences,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -317,7 +317,7 @@ def run_scraper_pipeline(
                     prev_campings = list(csv.DictReader(f))
                 prev_osm = [c for c in prev_campings if "Overpass" in str(c.get("fuente_extraccion", ""))]
                 if prev_osm:
-                    from terrascout_actor.my_actor.camping_scraper import merge_campings_deduplicated
+                    from src.scrapers.camping_scraper import merge_campings_deduplicated
                     logger.warning(
                         "OSM Overpass falló (0 items). Conservando %d campings OSM previos para no perder datos.",
                         len(prev_osm),

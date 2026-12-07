@@ -36,6 +36,7 @@ sys.path.insert(0, str(REPO_ROOT))
 import pandas as pd  # noqa: E402
 from actors.apify_etl.my_actor.etl_core import run_etl_pipeline  # noqa: E402
 from actors.apify_ml.my_actor.preprocessing import (  # noqa: E402
+    enrich_ml_features,
     load_business_rules,
     load_clean_dataset,
 )
@@ -51,6 +52,30 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(na
 logger = logging.getLogger("run_producto2_pipeline")
 
 
+def _load_raw_etl_texts(ml_csv_path: Path | None = None) -> dict[str, str]:
+    """Lee CSVs crudos y reglas desde disco para pasarlos al ETL en memoria."""
+    raw_dir = REPO_ROOT / "data" / "raw"
+    ml_path = ml_csv_path or (raw_dir / "mercadolibre_terrenos_calamuchita_punilla_raw.csv")
+    return {
+        "ml_csv_text": ml_path.read_text(encoding="utf-8"),
+        "campings_csv_text": (raw_dir / "campings_zona_real_raw.csv").read_text(encoding="utf-8"),
+        "places_csv_text": (raw_dir / "google_maps_campings_places_raw.csv").read_text(encoding="utf-8"),
+        "topo_csv_text": (REPO_ROOT / "data" / "aux_topografia_cordoba.csv").read_text(encoding="utf-8"),
+        "rules_json": (REPO_ROOT / "config" / "business_rules.json").read_text(encoding="utf-8"),
+    }
+
+
+def _load_optional_aux_dfs() -> dict[str, pd.DataFrame | None]:
+    raw_dir = REPO_ROOT / "data" / "raw"
+    paths = {
+        "topo_df": REPO_ROOT / "data" / "aux_topografia_cordoba.csv",
+        "campings_df": raw_dir / "campings_zona_real_raw.csv",
+        "places_df": raw_dir / "google_maps_campings_places_raw.csv",
+        "raw_ml_df": raw_dir / "mercadolibre_terrenos_calamuchita_punilla_raw.csv",
+    }
+    return {k: (pd.read_csv(p) if p.is_file() else None) for k, p in paths.items()}
+
+
 def run_producto2_train(
     dataset_limpio_path: Path | None = None,
     from_raw: bool = False,
@@ -63,15 +88,17 @@ def run_producto2_train(
     out_dir.mkdir(parents=True, exist_ok=True)
     mod_dir.mkdir(parents=True, exist_ok=True)
 
-    rules = load_business_rules(str(REPO_ROOT / "config" / "business_rules.json"))
+    rules = load_business_rules(
+        sdk_texts={"rules_json": (REPO_ROOT / "config" / "business_rules.json").read_text(encoding="utf-8")}
+    )
 
     if from_raw:
         logger.info(">>> Ejecutando ETL oficial Producto 1 (etl_core) desde datos crudos...")
-        df_clean, _ = run_etl_pipeline()
+        df_clean, _ = run_etl_pipeline(sdk_texts=_load_raw_etl_texts())
     else:
-        src = str(dataset_limpio_path or (REPO_ROOT / "data" / "processed" / "dataset_limpio.csv"))
-        logger.info(">>> Cargando dataset limpio oficial desde: %s", src)
-        df_clean = load_clean_dataset(src)
+        src_path = dataset_limpio_path or (REPO_ROOT / "data" / "processed" / "dataset_limpio.csv")
+        logger.info(">>> Cargando dataset limpio oficial desde: %s", src_path)
+        df_clean = load_clean_dataset(sdk_texts={"dataset_limpio_csv": src_path.read_text(encoding="utf-8")})
 
     logger.info(">>> Entrenando y comparando modelos hedónicos (5-Fold CV sobre 80%% train)...")
     res = train_and_evaluate_hedonic_model(df_clean, rules)
@@ -144,17 +171,22 @@ def run_producto2_inference(
     mod_path = model_path or (REPO_ROOT / "models" / "terrascout_pipeline.pkl")
     hist_file = historial_path or (out_dir / "alertas_historial.csv")
 
-    rules = load_business_rules(str(REPO_ROOT / "config" / "business_rules.json"))
+    rules = load_business_rules(
+        sdk_texts={"rules_json": (REPO_ROOT / "config" / "business_rules.json").read_text(encoding="utf-8")}
+    )
     bundle = load_model_bundle(str(mod_path))
 
     if is_raw_ml:
         df_clean, funnel = run_etl_pipeline(
-            ml_csv_source=str(input_path),
+            sdk_texts=_load_raw_etl_texts(input_path),
             precio_m2_max_override=float(bundle.get("precio_m2_max", 150.0)),
         )
     else:
-        df_clean = load_clean_dataset(str(input_path))
+        df_clean = load_clean_dataset(sdk_texts={"dataset_limpio_csv": input_path.read_text(encoding="utf-8")})
         funnel = []
+
+    aux_dfs = _load_optional_aux_dfs()
+    df_enriched, _ = enrich_ml_features(df_clean, rules, **aux_dfs)
 
     ids_alertados: set[str] = set()
     if hist_file.is_file():
@@ -164,10 +196,11 @@ def run_producto2_inference(
             ids_alertados = set(hist_df[col_id].astype(str))
 
     df_scored, df_nuevas = score_opportunities(
-        df_clean,
+        df_enriched,
         bundle,
         rules,
         ids_ya_alertados=ids_alertados,
+        topo_df=aux_dfs["topo_df"],
     )
 
     alertas_path = out_dir / "alertas_nuevas.csv"

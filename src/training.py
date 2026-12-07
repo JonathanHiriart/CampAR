@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pickle
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -165,6 +166,18 @@ def verify_pickle_roundtrip(
     return dif_max
 
 
+def _load_optional_aux_dfs() -> dict[str, pd.DataFrame | None]:
+    """Carga DataFrames auxiliares locales para entrenamiento fuera del Actor."""
+    repo_root = Path(__file__).resolve().parent.parent
+    paths = {
+        "topo_df": repo_root / "data" / "aux_topografia_cordoba.csv",
+        "campings_df": repo_root / "data" / "raw" / "campings_zona_real_raw.csv",
+        "places_df": repo_root / "data" / "raw" / "google_maps_campings_places_raw.csv",
+        "raw_ml_df": repo_root / "data" / "raw" / "mercadolibre_terrenos_calamuchita_punilla_raw.csv",
+    }
+    return {k: (pd.read_csv(p) if p.is_file() else None) for k, p in paths.items()}
+
+
 def train_and_evaluate_hedonic_model(
     df_clean: pd.DataFrame,
     rules: dict[str, Any],
@@ -177,7 +190,8 @@ def train_and_evaluate_hedonic_model(
     if missing:
         raise ValueError(f"Faltan columnas requeridas en dataset_limpio: {missing}")
 
-    df_model, feat_meta = enrich_ml_features(df_norm, rules)
+    aux_dfs = _load_optional_aux_dfs()
+    df_model, feat_meta = enrich_ml_features(df_norm, rules, **aux_dfs)
     df_model = df_model.dropna(subset=[cfg["target_col"]]).copy()
     target_vals = df_model[cfg["target_col"]].to_numpy(dtype=float)
     y = np.log(target_vals) if cfg["target_log"] else target_vals
@@ -317,6 +331,7 @@ def train_and_evaluate_hedonic_model(
         rules,
         pred_m2_override=pred_series,
         split_override=split_series,
+        topo_df=aux_dfs["topo_df"],
     )
 
     return {

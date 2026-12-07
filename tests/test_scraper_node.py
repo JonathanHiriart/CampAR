@@ -30,7 +30,7 @@ DATA_RAW_DIR = REPO_ROOT / "data" / "raw"
 SRC_DIR = REPO_ROOT / "src"
 
 # Importar funciones centrales
-from terrascout_actor.my_actor.camping_scraper import (
+from src.scrapers.camping_scraper import (
     assign_nearest_locality,
     fetch_google_maps_via_apify,
     fetch_solocampings_cordoba,
@@ -40,18 +40,18 @@ from terrascout_actor.my_actor.camping_scraper import (
     merge_campings_deduplicated,
     normalize_text,
 )
-from terrascout_actor.my_actor.ml_scraper import (
+from src.scrapers.ml_scraper import (
     _parse_jsonld,
     enrich_listing_detail,
     enrich_listings_with_details,
     extraer_superficie_m2,
     parse_mercadolibre_html,
 )
+from src.scrapers.topic_clustering import find_topics
 from terrascout_actor.my_actor.nlp_analysis import (
     CALAMUCHITA_LOCALITIES,
     PUNILLA_LOCALITIES,
     SentenceIndex,
-    find_topics,
     fuzzy_count,
     normalize,
     split_sentences,

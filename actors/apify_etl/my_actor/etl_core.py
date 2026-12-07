@@ -1,8 +1,8 @@
-"""Núcleo ETL puro para CampAR (Actor 1: APIFY ETL).
+"""Núcleo ETL puro en memoria para CampAR (Actor 1: APIFY ETL).
 
-Convierte los insumos crudos (Drive/HTTP o disco local) en `dataset_limpio.csv`
-aplicando las reglas desacopladas de `config/business_rules.json`, limpieza
-trazable sin imputación ciega ni datos sintéticos y JOIN espacial Haversine.
+Convierte los insumos crudos recibidos vía SDK Apify (KV Store, payload inline o
+workbook en memoria) en `dataset_limpio.csv` aplicando las reglas de
+`business_rules.json`, limpieza trazable y JOIN espacial Haversine.
 """
 
 from __future__ import annotations
@@ -10,14 +10,11 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import os
 import re
 import unicodedata
-import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from difflib import SequenceMatcher
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -51,178 +48,130 @@ def normalize_drive_url(url_or_path: str, output_format: str = "csv") -> str:
     return s
 
 
-def resolve_repo_path(*candidates: str) -> Path | None:
-    """Busca un archivo en fallback_data del actor, el árbol local o raíz del repo."""
-    here = Path(__file__).resolve()
-    bases = [Path("."), here.parents[1], here.parents[2], here.parents[3]]
-    for cand in candidates:
-        if not cand:
-            continue
-        p = Path(cand)
-        if p.is_file():
-            return p
-        for base in bases:
-            joined = base / cand
-            if joined.is_file():
-                return joined
-            fb = base / "fallback_data" / Path(cand).name
-            if fb.is_file():
-                return fb
+def _col_idx(ref: str) -> int:
+    """Convierte referencia de celda Excel (e.g. 'AB12') a índice 0-based."""
+    letters = "".join(ch for ch in ref if ch.isalpha())
+    idx = 0
+    for ch in letters:
+        idx = idx * 26 + (ord(ch.upper()) - 64)
+    return max(idx - 1, 0)
+
+
+def _extract_xml_text(el: ET.Element, ns_m: dict[str, str]) -> str:
+    """Concatena los nodos `<t>` dentro de una celda o shared string OpenXML."""
+    return "".join(t.text or "" for t in el.findall(".//m:t", ns_m))
+
+
+def _read_shared_strings(zf: zipfile.ZipFile, ns_m: dict[str, str]) -> list[str]:
+    """Lee la tabla `xl/sharedStrings.xml` en memoria."""
+    if "xl/sharedStrings.xml" not in zf.namelist():
+        return []
+    ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+    return [_extract_xml_text(si, ns_m) for si in ss_root.findall("m:si", ns_m)]
+
+
+def _read_workbook_rels(zf: zipfile.ZipFile) -> dict[str, str]:
+    """Mapea `rId` -> ruta XML interna de cada pestaña en `workbook.xml.rels`."""
+    rels_map: dict[str, str] = {}
+    rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+    for rel in rels_root:
+        rid = rel.attrib.get("Id", "")
+        tgt = rel.attrib.get("Target", "").lstrip("/")
+        rels_map[rid] = tgt if tgt.startswith("xl/") else f"xl/{tgt}"
+    return rels_map
+
+
+def _parse_xlsx_cell_value(c_el: ET.Element, shared: list[str], ns_m: dict[str, str]) -> Any:
+    """Decodifica el valor tipado de una celda `<c>` OpenXML."""
+    ctype = c_el.attrib.get("t", "")
+    if ctype == "inlineStr":
+        return _extract_xml_text(c_el, ns_m)
+    v_el = c_el.find("m:v", ns_m)
+    if ctype == "s":
+        return shared[int(v_el.text)] if (v_el is not None and v_el.text) else ""
+    if ctype in ("str", "e"):
+        return v_el.text if v_el is not None else ""
+    if ctype == "b":
+        return bool(int(v_el.text)) if (v_el is not None and v_el.text) else False
+    if v_el is not None and v_el.text is not None:
+        try:
+            f = float(v_el.text)
+            return int(f) if f.is_integer() and "." not in v_el.text else f
+        except ValueError:
+            return v_el.text
     return None
 
 
-class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
-    """Evita reenviar Authorization a redirecciones externas (ej. S3 presigned URLs)."""
-
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: Any,
-        code: int,
-        msg: str,
-        headers: Any,
-        newurl: str,
-    ) -> urllib.request.Request | None:
-        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new_req is not None and new_req.host != req.host:
-            new_req.remove_header("Authorization")
-        return new_req
+def _parse_xlsx_row(r_el: ET.Element, shared: list[str], ns_m: dict[str, str]) -> list[Any]:
+    """Convierte un elemento `<row>` en lista alineada por índice de columna."""
+    row_vals: dict[int, Any] = {}
+    max_cols = 0
+    for c_el in r_el.findall("m:c", ns_m):
+        c_i = _col_idx(c_el.attrib.get("r", "A1"))
+        row_vals[c_i] = _parse_xlsx_cell_value(c_el, shared, ns_m)
+        max_cols = max(max_cols, c_i + 1)
+    if not row_vals:
+        return []
+    return [row_vals.get(i) for i in range(max_cols)]
 
 
-def _http_get_bytes(url: str, timeout: int = 60, user_agent: str = "CampAR-ETL-Actor/1.0") -> bytes:
-    """Descarga bytes vía HTTP(S) evitando reenviar Authorization tras redirecciones."""
-    headers = {"User-Agent": user_agent}
-    apify_tok = os.getenv("APIFY_TOKEN")
-    if url.startswith("https://api.apify.com/") and apify_tok and "token=" not in url:
-        headers["Authorization"] = f"Bearer {apify_tok}"
-    opener = urllib.request.build_opener(_StripAuthOnRedirect)
-    req = urllib.request.Request(url, headers=headers)
-    with opener.open(req, timeout=timeout) as resp:
-        data = resp.read()
-    head = data[:256].decode("utf-8", errors="ignore").lstrip().lower()
-    if head.startswith(("<!doctype html", "<html")):
-        raise ValueError(
-            f"La URL '{url}' devolvió HTML en vez de datos. "
-            "Si es Google Drive/Sheets, verificá que esté compartido como 'Cualquiera con el enlace (Lector)'."
-        )
-    return data
+def _rows_to_dataframe(rows_parsed: list[list[Any]]) -> pd.DataFrame:
+    """Convierte filas crudas de OpenXML en DataFrame tabular."""
+    if not rows_parsed:
+        return pd.DataFrame()
+    headers = [str(h) if h is not None else f"col_{i}" for i, h in enumerate(rows_parsed[0])]
+    width = len(headers)
+    body = [r[:width] + [None] * max(0, width - len(r)) for r in rows_parsed[1:]]
+    return pd.DataFrame(body, columns=headers)
 
 
-def read_text_source(url_or_path: str, *local_fallbacks: str, timeout: int = 60) -> str:
-    """Descarga texto desde HTTP/Drive o lee desde disco local."""
-    src = str(url_or_path or "").strip()
-    if src.startswith(("http://", "https://")):
-        direct_url = normalize_drive_url(src, output_format="csv")
-        return _http_get_bytes(direct_url, timeout=timeout).decode("utf-8", errors="replace")
-
-    resolved = resolve_repo_path(src, *local_fallbacks)
-    if resolved is None:
-        raise FileNotFoundError(
-            f"No se encontró la fuente '{src}' ni fallbacks locales {local_fallbacks}."
-        )
-    return resolved.read_text(encoding="utf-8")
+def _parse_xlsx_sheet_xml(ws_bytes: bytes, shared: list[str], ns_m: dict[str, str]) -> pd.DataFrame:
+    """Parsea el XML de una hoja OpenXML completa en un DataFrame."""
+    ws_root = ET.fromstring(ws_bytes)
+    rows_parsed: list[list[Any]] = []
+    for r_el in ws_root.findall(".//m:sheetData/m:row", ns_m):
+        row = _parse_xlsx_row(r_el, shared, ns_m)
+        if row:
+            rows_parsed.append(row)
+    return _rows_to_dataframe(rows_parsed)
 
 
 def _read_xlsx_sheets_stdlib(raw_bytes: bytes) -> dict[str, pd.DataFrame]:
-    """Lector OpenXML puro (fallback si openpyxl no está instalado)."""
+    """Lector OpenXML puro en memoria (fallback si openpyxl no está instalado)."""
     ns_m = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     ns_r = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
     out: dict[str, pd.DataFrame] = {}
 
-    def _col_idx(ref: str) -> int:
-        letters = "".join(ch for ch in ref if ch.isalpha())
-        idx = 0
-        for ch in letters:
-            idx = idx * 26 + (ord(ch.upper()) - 64)
-        return max(idx - 1, 0)
-
     with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
-        shared: list[str] = []
-        if "xl/sharedStrings.xml" in zf.namelist():
-            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-            for si in ss_root.findall("m:si", ns_m):
-                shared.append("".join(t.text or "" for t in si.findall(".//m:t", ns_m)))
-
-        rels_map: dict[str, str] = {}
-        rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
-        for rel in rels_root:
-            rid = rel.attrib.get("Id", "")
-            tgt = rel.attrib.get("Target", "").lstrip("/")
-            rels_map[rid] = tgt if tgt.startswith("xl/") else f"xl/{tgt}"
-
+        shared = _read_shared_strings(zf, ns_m)
+        rels_map = _read_workbook_rels(zf)
         wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+        available = set(zf.namelist())
         for sh in wb_root.findall(".//m:sheet", ns_m):
             name = sh.attrib["name"]
-            rid = sh.attrib.get(ns_r, "")
-            xml_path = rels_map.get(rid, "")
-            if xml_path not in zf.namelist():
-                continue
-            ws_root = ET.fromstring(zf.read(xml_path))
-            rows_parsed: list[list[Any]] = []
-            max_cols = 0
-            for r_el in ws_root.findall(".//m:sheetData/m:row", ns_m):
-                row_vals: dict[int, Any] = {}
-                for c_el in r_el.findall("m:c", ns_m):
-                    c_i = _col_idx(c_el.attrib.get("r", "A1"))
-                    ctype = c_el.attrib.get("t", "")
-                    if ctype == "inlineStr":
-                        val: Any = "".join(t.text or "" for t in c_el.findall(".//m:t", ns_m))
-                    elif ctype == "s":
-                        v_el = c_el.find("m:v", ns_m)
-                        val = shared[int(v_el.text)] if (v_el is not None and v_el.text) else ""
-                    elif ctype in ("str", "e"):
-                        v_el = c_el.find("m:v", ns_m)
-                        val = v_el.text if v_el is not None else ""
-                    elif ctype == "b":
-                        v_el = c_el.find("m:v", ns_m)
-                        val = bool(int(v_el.text)) if (v_el is not None and v_el.text) else False
-                    else:
-                        v_el = c_el.find("m:v", ns_m)
-                        if v_el is not None and v_el.text is not None:
-                            try:
-                                f = float(v_el.text)
-                                val = int(f) if f.is_integer() and "." not in v_el.text else f
-                            except ValueError:
-                                val = v_el.text
-                        else:
-                            val = None
-                    row_vals[c_i] = val
-                    max_cols = max(max_cols, c_i + 1)
-                if row_vals:
-                    rows_parsed.append([row_vals.get(i) for i in range(max_cols)])
-            if not rows_parsed:
-                out[name] = pd.DataFrame()
-                continue
-            headers = [str(h) if h is not None else f"col_{i}" for i, h in enumerate(rows_parsed[0])]
-            body = [r + [None] * (len(headers) - len(r)) for r in rows_parsed[1:]]
-            out[name] = pd.DataFrame(body, columns=headers)
+            xml_path = rels_map.get(sh.attrib.get(ns_r, ""), "")
+            if xml_path in available:
+                out[name] = _parse_xlsx_sheet_xml(zf.read(xml_path), shared, ns_m)
     return out
 
 
 def load_workbook_sheets(
-    url_or_path: str,
+    url_or_path: str = "",
     timeout: int = 90,
     raw_bytes_override: bytes | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Carga todas las pestañas de un libro Google Sheets / Excel (.xlsx)."""
-    if raw_bytes_override is not None:
-        raw_bytes = raw_bytes_override
-    else:
-        src = str(url_or_path or "").strip()
-        if not src:
-            return {}
-        if src.startswith(("http://", "https://")):
-            direct_url = normalize_drive_url(src, output_format="xlsx")
-            raw_bytes = _http_get_bytes(direct_url, timeout=timeout)
-        else:
-            resolved = resolve_repo_path(src)
-            if resolved is None:
-                raise FileNotFoundError(f"No se encontró el libro RAW '{src}'.")
-            raw_bytes = resolved.read_bytes()
+    """Carga todas las pestañas de un libro `.xlsx` desde bytes recibidos vía SDK."""
+    del timeout  # Reservado por compatibilidad de firma
+    if raw_bytes_override is None:
+        if str(url_or_path or "").strip():
+            raise ValueError(
+                "El Actor solo procesa workbooks entregados en memoria vía SDK (`raw_workbook_b64` / KV Store)."
+            )
+        return {}
     try:
-        return pd.read_excel(io.BytesIO(raw_bytes), sheet_name=None, engine="openpyxl")
+        return pd.read_excel(io.BytesIO(raw_bytes_override), sheet_name=None, engine="openpyxl")
     except ImportError:
-        return _read_xlsx_sheets_stdlib(raw_bytes)
+        return _read_xlsx_sheets_stdlib(raw_bytes_override)
 
 
 def _rules_from_dataframe(df_rules: pd.DataFrame) -> dict[str, Any]:
@@ -254,6 +203,11 @@ def norm_txt(value: object) -> str:
     return re.sub(r"[^a-z0-9\s]", " ", clean).strip()
 
 
+def _is_distance_clause(clause: str) -> bool:
+    """Indica si el contexto previo refiere a una distancia y no a la superficie."""
+    return any(w in clause for w in ("a ", "distancia", "del rio", "de ruta", "del centro"))
+
+
 def extraer_superficie_segura(texto: object) -> float:
     """Extrae superficie en m² evitando capturar distancias (ej. 'a 300 m del río')."""
     if not isinstance(texto, str) or not texto.strip():
@@ -262,7 +216,7 @@ def extraer_superficie_segura(texto: object) -> float:
     for m in re.finditer(patron, texto):
         prev_full = texto[max(0, m.start() - 18):m.start()].lower()
         clause = re.split(r"[,;.\-|/]", prev_full)[-1]
-        if any(w in clause for w in ("a ", "distancia", "del rio", "de ruta", "del centro")):
+        if _is_distance_clause(clause):
             continue
         raw_num = m.group(1)
         if "." in raw_num and "," not in raw_num and len(raw_num.split(".")[-1]) == 3:
@@ -307,6 +261,11 @@ def haversine_vec(lat1: float, lon1: float, lat2_arr: np.ndarray, lon2_arr: np.n
     return 2.0 * earth_r_km * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
 
 
+def _best_topo_match(loc_n: str, topo_norms: list[str]) -> int:
+    """Retorna el índice de localidad topográfica con mayor similitud textual."""
+    return int(np.argmax([SequenceMatcher(None, loc_n, tn).ratio() for tn in topo_norms]))
+
+
 def run_etl_pipeline(
     ml_csv_source: str = "",
     campings_csv_source: str = "",
@@ -319,7 +278,8 @@ def run_etl_pipeline(
     sdk_workbook_bytes: bytes | None = None,
     precio_m2_max_override: float | None = None,
 ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
-    """Ejecuta el ETL completo de Producto 1 y retorna `(df_limpio, funnel)`."""
+    """Ejecuta el ETL completo de Producto 1 en memoria y retorna `(df_limpio, funnel)`."""
+    del ml_csv_source, campings_csv_source, places_csv_source, topo_csv_source, rules_json_source
     texts = sdk_texts or {}
     wb_sheets = (
         load_workbook_sheets(raw_workbook_source, raw_bytes_override=sdk_workbook_bytes)
@@ -328,13 +288,11 @@ def run_etl_pipeline(
     )
 
     if "rules_json" in texts:
-        rules_raw = texts["rules_json"]
-        rules = json.loads(rules_raw)
-    elif not rules_json_source and "business_rules" in wb_sheets:
+        rules = json.loads(texts["rules_json"])
+    elif "business_rules" in wb_sheets:
         rules = _rules_from_dataframe(wb_sheets["business_rules"])
     else:
-        rules_raw = read_text_source(rules_json_source, "config/business_rules.json")
-        rules = json.loads(rules_raw)
+        raise ValueError("Falta 'rules_json' (o pestaña 'business_rules') en la entrada del SDK.")
 
     tipo_cambio = (
         float(tipo_cambio_override)
@@ -355,17 +313,17 @@ def run_etl_pipeline(
     min_muestra_seg = int(seg_cfg.get("minimo_muestra_segmento", 5))
     ocultar_pii = bool((rules.get("seguridad") or {}).get("ocultar_pii_en_salidas", True))
 
-    def _sheet_or_csv(sheet_name: str, src: str, fallback: str, sdk_key: str) -> pd.DataFrame:
+    def _sheet_or_csv(sheet_name: str, sdk_key: str) -> pd.DataFrame:
         if sdk_key in texts:
             return pd.read_csv(io.StringIO(texts[sdk_key]))
-        if not src and sheet_name in wb_sheets:
+        if sheet_name in wb_sheets:
             return wb_sheets[sheet_name].copy()
-        return pd.read_csv(io.StringIO(read_text_source(src, fallback)))
+        raise ValueError(f"Falta el insumo '{sdk_key}' (o pestaña '{sheet_name}') en la entrada del SDK.")
 
-    df_ml = _sheet_or_csv("ml_terrenos", ml_csv_source, "data/raw/mercadolibre_terrenos_calamuchita_punilla_raw.csv", "ml_csv_text")
-    df_campings = _sheet_or_csv("campings", campings_csv_source, "data/raw/campings_zona_real_raw.csv", "campings_csv_text")
-    df_places = _sheet_or_csv("places", places_csv_source, "data/raw/google_maps_campings_places_raw.csv", "places_csv_text")
-    df_topo = _sheet_or_csv("topografia", topo_csv_source, "data/aux_topografia_cordoba.csv", "topo_csv_text")
+    df_ml = _sheet_or_csv("ml_terrenos", "ml_csv_text")
+    df_campings = _sheet_or_csv("campings", "campings_csv_text")
+    df_places = _sheet_or_csv("places", "places_csv_text")
+    df_topo = _sheet_or_csv("topografia", "topo_csv_text")
 
     funnel: list[dict[str, Any]] = [{"etapa": "0. Crudo Mercado Libre", "registros": int(len(df_ml))}]
     df_clean = df_ml.copy()
@@ -461,7 +419,7 @@ def run_etl_pipeline(
             idx_t = int(np.argmin(dists_t))
         else:
             loc_n = norm_txt(row.get("localidad_raw", ""))
-            idx_t = int(np.argmax([SequenceMatcher(None, loc_n, tn).ratio() for tn in topo_norms]))
+            idx_t = _best_topo_match(loc_n, topo_norms)
             lat = float(topo_lats[idx_t])
             lon = float(topo_lons[idx_t])
 

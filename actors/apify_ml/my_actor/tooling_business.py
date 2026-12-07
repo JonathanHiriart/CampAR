@@ -7,10 +7,12 @@ predice el valor justo en `USD/m²`, calcula el gap de arbitraje y genera alerta
 from __future__ import annotations
 
 import hashlib
+import io
 import json
-import pickle
+from pathlib import Path
 from typing import Any
 
+import joblib
 import numpy as np
 import pandas as pd
 import sklearn
@@ -21,7 +23,6 @@ try:
         enrich_ml_features,
         load_business_rules,
         load_clean_dataset,
-        read_bytes_source,
     )
 except ImportError:
     from .preprocessing import (
@@ -29,9 +30,9 @@ except ImportError:
         enrich_ml_features,
         load_business_rules,
         load_clean_dataset,
-        read_bytes_source,
     )
 
+DEFAULT_MODEL_PATH = Path(__file__).resolve().parent.parent / "models/terrascout_pipeline.pkl"
 _PII_COLUMNS = ("telefono_en_descripcion", "vendedor_nombre", "url_vendedor")
 
 
@@ -41,11 +42,12 @@ def sha256_bytes(payload: bytes) -> str:
 
 
 def load_model_bundle(model_pkl_source: str = "", sdk_pkl_bytes: bytes | None = None) -> dict[str, Any]:
-    """Deserializa el bundle Pickle (`.pkl`) validando su contrato mínimo."""
-    payload = sdk_pkl_bytes if sdk_pkl_bytes is not None else read_bytes_source(
-        model_pkl_source, "models/terrascout_pipeline.pkl"
-    )
-    bundle = pickle.loads(payload)
+    """Deserializa el artefacto `.pkl` anclado al Actor validando su contrato mínimo."""
+    model_path = Path(model_pkl_source) if model_pkl_source else DEFAULT_MODEL_PATH
+    if sdk_pkl_bytes is None and not model_path.exists():
+        raise FileNotFoundError(f"No se encontró el artefacto del modelo en '{model_path}'.")
+    source: Any = io.BytesIO(sdk_pkl_bytes) if sdk_pkl_bytes is not None else model_path
+    bundle = joblib.load(source)
     for key in ("pipeline", "feature_columns", "target_log_transformed"):
         if key not in bundle:
             raise KeyError(f"El bundle Pickle no contiene la clave obligatoria '{key}'.")
@@ -72,6 +74,7 @@ def score_opportunities(
     pred_m2_override: pd.Series | None = None,
     split_override: pd.Series | None = None,
     ids_ya_alertados: set[str] | None = None,
+    topo_df: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Aplica el modelo hedónico pre-entrenado y las reglas de arbitraje sobre lotes limpios."""
     arb = _arbitrage_rules(rules)
@@ -93,7 +96,7 @@ def score_opportunities(
 
     missing = [c for c in feature_cols if c not in df.columns]
     if missing:
-        df, _ = enrich_ml_features(df, rules)
+        df, _ = enrich_ml_features(df, rules, topo_df=topo_df)
         for col in missing:
             if col not in df.columns:
                 df[col] = 0.0
@@ -218,8 +221,14 @@ def execute_ml_actor(
 
     model_url = str(inp.get("model_pkl_url") or "").strip()
     bundle = load_model_bundle(model_url, sdk_pkl_bytes=sdk_pkl_bytes)
+    texts = sdk_texts or {}
+    topo_df = pd.read_csv(io.StringIO(texts["topo_csv_text"])) if texts.get("topo_csv_text") else None
     df_scored, df_oportunidades = score_opportunities(
-        df_clean, bundle, rules, ids_ya_alertados=ids_alertados
+        df_clean,
+        bundle,
+        rules,
+        ids_ya_alertados=ids_alertados,
+        topo_df=topo_df,
     )
 
     comparison = bundle.get("model_comparison", [])

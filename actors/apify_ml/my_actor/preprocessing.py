@@ -1,19 +1,15 @@
-"""Preprocesamiento e ingeniería de features para CampAR (Actor 3 — Inferencia ML).
+"""Preprocesamiento e ingeniería de features en memoria para CampAR (Actor 3 — Inferencia ML).
 
-Consume `dataset_limpio.csv` producido por `APIFY ETL` (`etl_core.py`) y reglas de
-`config/business_rules.json` (con enriquecimiento opcional desde fuentes RAW locales
-para corregir localidades sin GPS y extraer señales espaciales/NLP sin fuga de datos).
+Consume `dataset_limpio` y reglas de `business_rules.json` recibidos vía SDK Apify
+(sin lecturas a disco ni llamadas de red externas).
 """
 
 from __future__ import annotations
 
 import io
 import json
-import os
 import re
 import unicodedata
-import urllib.request
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -59,84 +55,18 @@ def normalize_drive_url(url_or_path: str, output_format: str = "csv") -> str:
     return s
 
 
-def resolve_repo_path(*candidates: str) -> Path | None:
-    """Busca un archivo en fallback_data del actor, directorio actual o raíz del repo."""
-    here = Path(__file__).resolve()
-    bases = [Path("."), here.parents[1], here.parents[2], here.parents[3]]
-    for cand in candidates:
-        if not cand:
-            continue
-        p = Path(cand)
-        if p.is_file():
-            return p
-        for base in bases:
-            joined = base / cand
-            if joined.is_file():
-                return joined
-            fb = base / "fallback_data" / Path(cand).name
-            if fb.is_file():
-                return fb
-    return None
-
-
-class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
-    """Evita reenviar Authorization a redirecciones externas (ej. S3 presigned URLs)."""
-
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: Any,
-        code: int,
-        msg: str,
-        headers: Any,
-        newurl: str,
-    ) -> urllib.request.Request | None:
-        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new_req is not None and new_req.host != req.host:
-            new_req.remove_header("Authorization")
-        return new_req
-
-
-def _http_get_bytes(url: str, timeout: int = 60, user_agent: str = "CampAR-ML-Actor/1.0") -> bytes:
-    """Descarga bytes vía HTTP(S) evitando reenviar Authorization tras redirecciones."""
-    headers = {"User-Agent": user_agent}
-    apify_tok = os.getenv("APIFY_TOKEN")
-    if url.startswith("https://api.apify.com/") and apify_tok and "token=" not in url:
-        headers["Authorization"] = f"Bearer {apify_tok}"
-    opener = urllib.request.build_opener(_StripAuthOnRedirect)
-    req = urllib.request.Request(url, headers=headers)
-    with opener.open(req, timeout=timeout) as resp:
-        data = resp.read()
-    head = data[:256].decode("utf-8", errors="ignore").lstrip().lower()
-    if head.startswith(("<!doctype html", "<html")):
-        raise ValueError(
-            f"La URL '{url}' devolvió HTML en vez de datos. Verificá que el link de Drive/Sheets sea público."
-        )
-    return data
-
-
-def read_bytes_source(url_or_path: str, *local_fallbacks: str, timeout: int = 60) -> bytes:
-    """Lee bytes desde HTTP/Drive o disco local."""
-    src = str(url_or_path or "").strip()
-    if src.startswith(("http://", "https://")):
-        direct_url = normalize_drive_url(src, output_format="csv")
-        return _http_get_bytes(direct_url, timeout=timeout)
-    resolved = resolve_repo_path(src, *local_fallbacks)
-    if resolved is None:
-        raise FileNotFoundError(f"No se encontró la fuente '{src}' ni fallbacks locales {local_fallbacks}.")
-    return resolved.read_bytes()
-
-
 def load_business_rules(
     rules_json_source: str = "",
     sdk_texts: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Carga `config/business_rules.json` desde texto SDK, HTTP o disco."""
+    """Carga `business_rules.json` desde texto SDK o JSON inline."""
     texts = sdk_texts or {}
     if "rules_json" in texts:
         return json.loads(texts["rules_json"])
-    raw_bytes = read_bytes_source(rules_json_source, "config/business_rules.json")
-    return json.loads(raw_bytes.decode("utf-8"))
+    raw = str(rules_json_source or "").strip()
+    if raw.startswith("{"):
+        return json.loads(raw)
+    raise ValueError("Falta `rules_json` en la entrada del SDK.")
 
 
 def load_clean_dataset(
@@ -144,7 +74,7 @@ def load_clean_dataset(
     sdk_texts: dict[str, str] | None = None,
     sdk_records: list[dict[str, Any]] | None = None,
 ) -> pd.DataFrame:
-    """Carga `dataset_limpio.csv` desde registros SDK, texto SDK, URL o disco local."""
+    """Carga `dataset_limpio` desde registros SDK, texto SDK o payload inline."""
     if sdk_records is not None:
         return pd.DataFrame(sdk_records)
     texts = sdk_texts or {}
@@ -154,12 +84,12 @@ def load_clean_dataset(
             return pd.DataFrame(json.loads(txt))
         return pd.read_csv(io.StringIO(txt))
 
-    src = str(dataset_limpio_source or "").strip()
-    raw_bytes = read_bytes_source(src, "data/processed/dataset_limpio.csv")
-    text = raw_bytes.decode("utf-8", errors="replace").lstrip()
-    if text.startswith("["):
-        return pd.DataFrame(json.loads(text))
-    return pd.read_csv(io.StringIO(text))
+    src = str(dataset_limpio_source or "").lstrip()
+    if src.startswith("["):
+        return pd.DataFrame(json.loads(src))
+    if "\n" in src:
+        return pd.read_csv(io.StringIO(src))
+    raise ValueError("El Actor solo acepta el dataset limpio vía SDK (`records` o `dataset_limpio_csv`).")
 
 
 def _norm_txt(s: object) -> str:
@@ -179,13 +109,6 @@ def _haversine_matrix(
     return 2.0 * earth_r_km * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
 
 
-def _load_optional_csv(rel_path: str) -> pd.DataFrame | None:
-    resolved = resolve_repo_path(rel_path)
-    if resolved is None:
-        return None
-    return pd.read_csv(resolved)
-
-
 def _normalize_id_column(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
     if "id_registro" not in out.columns and "id_publicacion" in out.columns:
@@ -193,6 +116,32 @@ def _normalize_id_column(df: pd.DataFrame) -> pd.DataFrame:
     if "id_registro" in out.columns:
         out["id_registro"] = out["id_registro"].astype(str)
     return out
+
+
+def _register_locality_aliases(
+    loc: str,
+    aliases: list[str],
+    alias_map: dict[str, str],
+) -> None:
+    """Registra una localidad canónica y sus alias normalizados en `alias_map`."""
+    alias_map[_norm_txt(loc)] = loc
+    for alias in aliases:
+        alias_map[_norm_txt(alias)] = loc
+
+
+def _build_locality_alias_regex(
+    catalogo: dict[str, Any],
+) -> tuple[re.Pattern[str] | None, dict[str, str]]:
+    """Compila una expresión regular única para buscar alias de localidades sin bucles anidados."""
+    alias_map: dict[str, str] = {}
+    for loc, meta in catalogo.items():
+        _register_locality_aliases(loc, list(meta.get("alias") or []), alias_map)
+
+    sorted_keys = sorted((k for k in alias_map if k), key=len, reverse=True)
+    if not sorted_keys:
+        return None, alias_map
+    pattern = re.compile(r"\b(" + "|".join(re.escape(k) for k in sorted_keys) + r")\b")
+    return pattern, alias_map
 
 
 def _fix_missing_gps_localities(
@@ -207,22 +156,17 @@ def _fix_missing_gps_localities(
     if "latitud" not in df.columns or "longitud" not in df.columns:
         return df
 
-    alias_map: dict[str, str] = {}
-    for loc, meta in catalogo.items():
-        alias_map[_norm_txt(loc)] = loc
-        for alias in (meta.get("alias") or []):
-            alias_map[_norm_txt(alias)] = loc
-    sorted_aliases = sorted(alias_map.items(), key=lambda x: -len(x[0]))
+    alias_re, alias_map = _build_locality_alias_regex(catalogo)
+    if alias_re is None:
+        return df
     topo_idx = df_topo.set_index("barrio_localidad")
 
     out = df.copy()
     missing_gps = out["latitud"].isna() | out["longitud"].isna()
     for idx, row in out.loc[missing_gps].iterrows():
         haystack = f"{_norm_txt(row.get('localidad_raw', ''))} {_norm_txt(row.get('titulo_publicacion', ''))}"
-        matched = next(
-            (canon for a_norm, canon in sorted_aliases if a_norm and re.search(rf"\b{re.escape(a_norm)}\b", haystack)),
-            None,
-        )
+        m = alias_re.search(haystack)
+        matched = alias_map.get(m.group(1)) if m else None
         if matched and matched in topo_idx.index and matched != row.get("barrio_localidad"):
             t = topo_idx.loc[matched]
             out.loc[idx, "barrio_localidad"] = matched
@@ -246,12 +190,10 @@ def enrich_ml_features(
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Enriquece `dataset_limpio` con señales reales espaciales y textuales sin fuga de datos."""
     df = _normalize_id_column(df_clean)
-    df_topo = topo_df if topo_df is not None else _load_optional_csv("data/aux_topografia_cordoba.csv")
-    df_camp = campings_df if campings_df is not None else _load_optional_csv("data/raw/campings_zona_real_raw.csv")
-    df_places = places_df if places_df is not None else _load_optional_csv("data/raw/google_maps_campings_places_raw.csv")
-    df_raw = raw_ml_df if raw_ml_df is not None else _load_optional_csv(
-        "data/raw/mercadolibre_terrenos_calamuchita_punilla_raw.csv"
-    )
+    df_topo = topo_df
+    df_camp = campings_df
+    df_places = places_df
+    df_raw = raw_ml_df
 
     if df_raw is not None and "id_publicacion" in df_raw.columns and "id_registro" in df.columns:
         raw_cols = [c for c in ("descripcion_completa", "localidad_raw", "es_tienda_oficial", "latitud", "longitud")

@@ -77,15 +77,16 @@ class TestPipelineProducto1EndToEnd:
     def test_libro_unico_raw_consolidado_etl_y_eda(self, tmp_path: Path):
         wb_path = build_raw_consolidated_xlsx(tmp_path / "dataset_raw_consolidado.xlsx")
         assert wb_path.is_file()
+        wb_bytes = wb_path.read_bytes()
 
-        df_clean, _ = run_etl_pipeline(raw_workbook_source=str(wb_path))
+        df_clean, _ = run_etl_pipeline(sdk_workbook_bytes=wb_bytes)
         assert len(df_clean) == 894
 
         clean_csv = tmp_path / "clean.csv"
         df_clean.to_csv(clean_csv, index=False, encoding="utf-8")
         eda_res = run_eda_pipeline(
-            dataset_limpio_source=str(clean_csv),
-            raw_workbook_source=str(wb_path),
+            sdk_texts={"dataset_limpio_csv": clean_csv.read_text(encoding="utf-8")},
+            sdk_workbook_bytes=wb_bytes,
         )
         assert eda_res["summary"]["total_lotes_limpios"] == 894
         assert eda_res["summary"]["oportunidades_p1"] == 244

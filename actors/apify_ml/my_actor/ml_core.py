@@ -12,8 +12,6 @@ try:
         load_business_rules,
         load_clean_dataset,
         normalize_drive_url,
-        read_bytes_source,
-        resolve_repo_path,
     )
     from my_actor.tooling_business import (
         build_validation_sample,
@@ -29,8 +27,6 @@ except ImportError:
         load_business_rules,
         load_clean_dataset,
         normalize_drive_url,
-        read_bytes_source,
-        resolve_repo_path,
     )
     from .tooling_business import (
         build_validation_sample,
@@ -50,8 +46,6 @@ __all__ = [
     "load_clean_dataset",
     "load_model_bundle",
     "normalize_drive_url",
-    "read_bytes_source",
-    "resolve_repo_path",
     "score_opportunities",
     "sha256_bytes",
 ]

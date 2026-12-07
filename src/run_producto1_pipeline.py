@@ -89,6 +89,25 @@ def build_raw_consolidated_xlsx(output_path: Path | None = None) -> Path:
     return out_xlsx
 
 
+def _load_producto1_sdk_texts() -> dict[str, str]:
+    """Lee archivos locales de Producto 1 y los empaqueta como insumos SDK en memoria."""
+    raw_dir = REPO_ROOT / "data" / "raw"
+    texts = {
+        "ml_csv_text": (raw_dir / "mercadolibre_terrenos_calamuchita_punilla_raw.csv").read_text(encoding="utf-8"),
+        "campings_csv_text": (raw_dir / "campings_zona_real_raw.csv").read_text(encoding="utf-8"),
+        "places_csv_text": (raw_dir / "google_maps_campings_places_raw.csv").read_text(encoding="utf-8"),
+        "topo_csv_text": (REPO_ROOT / "data" / "aux_topografia_cordoba.csv").read_text(encoding="utf-8"),
+        "rules_json": (REPO_ROOT / "config" / "business_rules.json").read_text(encoding="utf-8"),
+    }
+    reviews_path = raw_dir / "google_maps_campings_reviews_raw.csv"
+    if reviews_path.is_file():
+        texts["reviews_csv_text"] = reviews_path.read_text(encoding="utf-8")
+    topicos_path = raw_dir / "topicos_nlp_real_raw.json"
+    if topicos_path.is_file():
+        texts["topicos_json"] = topicos_path.read_text(encoding="utf-8")
+    return texts
+
+
 def run_producto1_end_to_end(
     processed_dir: Path | None = None,
     top_oportunidades_limit: int = 250,
@@ -99,19 +118,24 @@ def run_producto1_end_to_end(
     out_root.mkdir(parents=True, exist_ok=True)
     dash_dir.mkdir(parents=True, exist_ok=True)
 
+    sdk_texts = _load_producto1_sdk_texts()
+
     logger.info(">>> Paso 1 [APIFY ETL]: Ejecutando limpieza, reglas y JOIN espacial...")
-    df_clean, funnel = run_etl_pipeline()
+    df_clean, funnel = run_etl_pipeline(sdk_texts=sdk_texts)
 
     dataset_limpio_path = out_root / "dataset_limpio.csv"
     funnel_path = out_root / "etl_funnel.json"
-    df_clean.to_csv(dataset_limpio_path, index=False, encoding="utf-8")
+    dataset_limpio_csv = df_clean.to_csv(index=False)
+    dataset_limpio_path.write_text(dataset_limpio_csv, encoding="utf-8")
     funnel_path.write_text(json.dumps({"funnel": funnel}, indent=2, ensure_ascii=False), encoding="utf-8")
     logger.info("Dataset limpio escrito: %s (%d filas x %d cols)", dataset_limpio_path, len(df_clean), df_clean.shape[1])
 
     logger.info(">>> Paso 2 [APIFY EDA]: Generando csv 1, csv 2, csv 3 y xlsx (hoja1..hoja3)...")
+    eda_texts = dict(sdk_texts)
+    eda_texts["dataset_limpio_csv"] = dataset_limpio_csv
     eda_res = run_eda_pipeline(
-        dataset_limpio_source=str(dataset_limpio_path),
         top_oportunidades_limit=top_oportunidades_limit,
+        sdk_texts=eda_texts,
     )
 
     csv1_path = dash_dir / "csv_1_localidades_y_riesgo.csv"

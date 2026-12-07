@@ -1,7 +1,7 @@
-"""Núcleo EDA puro para CampAR (Actor 2: APIFY EDA).
+"""Núcleo EDA puro en memoria para CampAR (Actor 2: APIFY EDA).
 
-Consume `dataset_limpio.csv` (+ reviews y tópicos NLP opcionales) y genera
-las salidas listas para Dashboard (`Looker Studio` / `Google Sheets`):
+Consume `dataset_limpio` (+ reviews y tópicos NLP opcionales) vía SDK Apify y
+genera en memoria las salidas listas para Dashboard (`Looker Studio` / `Google Sheets`):
 - `csv_1_localidades_y_riesgo.csv` (`hoja1`)
 - `csv_2_correlaciones_y_distribuciones.csv` (`hoja2`)
 - `csv_3_oportunidades_y_voz_turista.csv` (`hoja3`)
@@ -14,12 +14,9 @@ import hashlib
 import io
 import json
 import math
-import os
 import re
-import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
-from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -54,175 +51,130 @@ def normalize_drive_url(url_or_path: str, output_format: str = "csv") -> str:
     return s
 
 
-def resolve_repo_path(*candidates: str) -> Path | None:
-    """Busca un archivo en fallback_data del actor, directorio actual o raíz del repo."""
-    here = Path(__file__).resolve()
-    bases = [Path("."), here.parents[1], here.parents[2], here.parents[3]]
-    for cand in candidates:
-        if not cand:
-            continue
-        p = Path(cand)
-        if p.is_file():
-            return p
-        for base in bases:
-            joined = base / cand
-            if joined.is_file():
-                return joined
-            fb = base / "fallback_data" / Path(cand).name
-            if fb.is_file():
-                return fb
+def _col_idx(ref: str) -> int:
+    """Convierte referencia de celda Excel (e.g. 'AB12') a índice 0-based."""
+    letters = "".join(ch for ch in ref if ch.isalpha())
+    idx = 0
+    for ch in letters:
+        idx = idx * 26 + (ord(ch.upper()) - 64)
+    return max(idx - 1, 0)
+
+
+def _extract_xml_text(el: ET.Element, ns_m: dict[str, str]) -> str:
+    """Concatena los nodos `<t>` dentro de una celda o shared string OpenXML."""
+    return "".join(t.text or "" for t in el.findall(".//m:t", ns_m))
+
+
+def _read_shared_strings(zf: zipfile.ZipFile, ns_m: dict[str, str]) -> list[str]:
+    """Lee la tabla `xl/sharedStrings.xml` en memoria."""
+    if "xl/sharedStrings.xml" not in zf.namelist():
+        return []
+    ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+    return [_extract_xml_text(si, ns_m) for si in ss_root.findall("m:si", ns_m)]
+
+
+def _read_workbook_rels(zf: zipfile.ZipFile) -> dict[str, str]:
+    """Mapea `rId` -> ruta XML interna de cada pestaña en `workbook.xml.rels`."""
+    rels_map: dict[str, str] = {}
+    rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+    for rel in rels_root:
+        rid = rel.attrib.get("Id", "")
+        tgt = rel.attrib.get("Target", "").lstrip("/")
+        rels_map[rid] = tgt if tgt.startswith("xl/") else f"xl/{tgt}"
+    return rels_map
+
+
+def _parse_xlsx_cell_value(c_el: ET.Element, shared: list[str], ns_m: dict[str, str]) -> Any:
+    """Decodifica el valor tipado de una celda `<c>` OpenXML."""
+    ctype = c_el.attrib.get("t", "")
+    if ctype == "inlineStr":
+        return _extract_xml_text(c_el, ns_m)
+    v_el = c_el.find("m:v", ns_m)
+    if ctype == "s":
+        return shared[int(v_el.text)] if (v_el is not None and v_el.text) else ""
+    if ctype in ("str", "e"):
+        return v_el.text if v_el is not None else ""
+    if ctype == "b":
+        return bool(int(v_el.text)) if (v_el is not None and v_el.text) else False
+    if v_el is not None and v_el.text is not None:
+        try:
+            f = float(v_el.text)
+            return int(f) if f.is_integer() and "." not in v_el.text else f
+        except ValueError:
+            return v_el.text
     return None
 
 
-class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
-    """Evita reenviar Authorization a redirecciones externas (ej. S3 presigned URLs)."""
-
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: Any,
-        code: int,
-        msg: str,
-        headers: Any,
-        newurl: str,
-    ) -> urllib.request.Request | None:
-        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new_req is not None and new_req.host != req.host:
-            new_req.remove_header("Authorization")
-        return new_req
+def _parse_xlsx_row(r_el: ET.Element, shared: list[str], ns_m: dict[str, str]) -> list[Any]:
+    """Convierte un elemento `<row>` en lista alineada por índice de columna."""
+    row_vals: dict[int, Any] = {}
+    max_cols = 0
+    for c_el in r_el.findall("m:c", ns_m):
+        c_i = _col_idx(c_el.attrib.get("r", "A1"))
+        row_vals[c_i] = _parse_xlsx_cell_value(c_el, shared, ns_m)
+        max_cols = max(max_cols, c_i + 1)
+    if not row_vals:
+        return []
+    return [row_vals.get(i) for i in range(max_cols)]
 
 
-def _http_get_bytes(url: str, timeout: int = 60, user_agent: str = "CampAR-EDA-Actor/1.0") -> bytes:
-    """Descarga bytes vía HTTP(S) evitando reenviar Authorization tras redirecciones."""
-    headers = {"User-Agent": user_agent}
-    apify_tok = os.getenv("APIFY_TOKEN")
-    if url.startswith("https://api.apify.com/") and apify_tok and "token=" not in url:
-        headers["Authorization"] = f"Bearer {apify_tok}"
-    opener = urllib.request.build_opener(_StripAuthOnRedirect)
-    req = urllib.request.Request(url, headers=headers)
-    with opener.open(req, timeout=timeout) as resp:
-        data = resp.read()
-    head = data[:256].decode("utf-8", errors="ignore").lstrip().lower()
-    if head.startswith(("<!doctype html", "<html")):
-        raise ValueError(
-            f"La URL '{url}' devolvió HTML en vez de datos. Verificá que el link de Drive/Sheets sea público."
-        )
-    return data
+def _rows_to_dataframe(rows_parsed: list[list[Any]]) -> pd.DataFrame:
+    """Convierte filas crudas de OpenXML en DataFrame tabular."""
+    if not rows_parsed:
+        return pd.DataFrame()
+    headers = [str(h) if h is not None else f"col_{i}" for i, h in enumerate(rows_parsed[0])]
+    width = len(headers)
+    body = [r[:width] + [None] * max(0, width - len(r)) for r in rows_parsed[1:]]
+    return pd.DataFrame(body, columns=headers)
 
 
-def read_optional_source(url_or_path: str, *local_fallbacks: str, timeout: int = 60) -> str | None:
-    """Lee texto desde HTTP/Drive o disco local; retorna None si no existe fuente."""
-    src = str(url_or_path or "").strip()
-    if src.startswith(("http://", "https://")):
-        direct_url = normalize_drive_url(src, output_format="csv")
-        return _http_get_bytes(direct_url, timeout=timeout).decode("utf-8", errors="replace")
-
-    resolved = resolve_repo_path(src, *local_fallbacks)
-    if resolved is not None:
-        return resolved.read_text(encoding="utf-8")
-    return None
+def _parse_xlsx_sheet_xml(ws_bytes: bytes, shared: list[str], ns_m: dict[str, str]) -> pd.DataFrame:
+    """Parsea el XML de una hoja OpenXML completa en un DataFrame."""
+    ws_root = ET.fromstring(ws_bytes)
+    rows_parsed: list[list[Any]] = []
+    for r_el in ws_root.findall(".//m:sheetData/m:row", ns_m):
+        row = _parse_xlsx_row(r_el, shared, ns_m)
+        if row:
+            rows_parsed.append(row)
+    return _rows_to_dataframe(rows_parsed)
 
 
 def _read_xlsx_sheets_stdlib(raw_bytes: bytes) -> dict[str, pd.DataFrame]:
-    """Lector OpenXML puro (fallback si openpyxl no está instalado)."""
+    """Lector OpenXML puro en memoria (fallback si openpyxl no está instalado)."""
     ns_m = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     ns_r = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
     out: dict[str, pd.DataFrame] = {}
 
-    def _col_idx(ref: str) -> int:
-        letters = "".join(ch for ch in ref if ch.isalpha())
-        idx = 0
-        for ch in letters:
-            idx = idx * 26 + (ord(ch.upper()) - 64)
-        return max(idx - 1, 0)
-
     with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
-        shared: list[str] = []
-        if "xl/sharedStrings.xml" in zf.namelist():
-            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-            for si in ss_root.findall("m:si", ns_m):
-                shared.append("".join(t.text or "" for t in si.findall(".//m:t", ns_m)))
-
-        rels_map: dict[str, str] = {}
-        rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
-        for rel in rels_root:
-            rid = rel.attrib.get("Id", "")
-            tgt = rel.attrib.get("Target", "").lstrip("/")
-            rels_map[rid] = tgt if tgt.startswith("xl/") else f"xl/{tgt}"
-
+        shared = _read_shared_strings(zf, ns_m)
+        rels_map = _read_workbook_rels(zf)
         wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+        available = set(zf.namelist())
         for sh in wb_root.findall(".//m:sheet", ns_m):
             name = sh.attrib["name"]
-            rid = sh.attrib.get(ns_r, "")
-            xml_path = rels_map.get(rid, "")
-            if xml_path not in zf.namelist():
-                continue
-            ws_root = ET.fromstring(zf.read(xml_path))
-            rows_parsed: list[list[Any]] = []
-            max_cols = 0
-            for r_el in ws_root.findall(".//m:sheetData/m:row", ns_m):
-                row_vals: dict[int, Any] = {}
-                for c_el in r_el.findall("m:c", ns_m):
-                    c_i = _col_idx(c_el.attrib.get("r", "A1"))
-                    ctype = c_el.attrib.get("t", "")
-                    if ctype == "inlineStr":
-                        val: Any = "".join(t.text or "" for t in c_el.findall(".//m:t", ns_m))
-                    elif ctype == "s":
-                        v_el = c_el.find("m:v", ns_m)
-                        val = shared[int(v_el.text)] if (v_el is not None and v_el.text) else ""
-                    elif ctype in ("str", "e"):
-                        v_el = c_el.find("m:v", ns_m)
-                        val = v_el.text if v_el is not None else ""
-                    elif ctype == "b":
-                        v_el = c_el.find("m:v", ns_m)
-                        val = bool(int(v_el.text)) if (v_el is not None and v_el.text) else False
-                    else:
-                        v_el = c_el.find("m:v", ns_m)
-                        if v_el is not None and v_el.text is not None:
-                            try:
-                                f = float(v_el.text)
-                                val = int(f) if f.is_integer() and "." not in v_el.text else f
-                            except ValueError:
-                                val = v_el.text
-                        else:
-                            val = None
-                    row_vals[c_i] = val
-                    max_cols = max(max_cols, c_i + 1)
-                if row_vals:
-                    rows_parsed.append([row_vals.get(i) for i in range(max_cols)])
-            if not rows_parsed:
-                out[name] = pd.DataFrame()
-                continue
-            headers = [str(h) if h is not None else f"col_{i}" for i, h in enumerate(rows_parsed[0])]
-            body = [r + [None] * (len(headers) - len(r)) for r in rows_parsed[1:]]
-            out[name] = pd.DataFrame(body, columns=headers)
+            xml_path = rels_map.get(sh.attrib.get(ns_r, ""), "")
+            if xml_path in available:
+                out[name] = _parse_xlsx_sheet_xml(zf.read(xml_path), shared, ns_m)
     return out
 
 
 def load_workbook_sheets(
-    url_or_path: str,
+    url_or_path: str = "",
     timeout: int = 90,
     raw_bytes_override: bytes | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Carga pestañas desde un Google Sheet / Excel (.xlsx) consolidado."""
-    if raw_bytes_override is not None:
-        raw_bytes = raw_bytes_override
-    else:
-        src = str(url_or_path or "").strip()
-        if not src:
-            return {}
-        if src.startswith(("http://", "https://")):
-            direct_url = normalize_drive_url(src, output_format="xlsx")
-            raw_bytes = _http_get_bytes(direct_url, timeout=timeout)
-        else:
-            resolved = resolve_repo_path(src)
-            if resolved is None:
-                raise FileNotFoundError(f"No se encontró el libro RAW '{src}'.")
-            raw_bytes = resolved.read_bytes()
+    """Carga pestañas de un libro `.xlsx` desde bytes recibidos vía SDK."""
+    del timeout  # Reservado por compatibilidad de firma
+    if raw_bytes_override is None:
+        if str(url_or_path or "").strip():
+            raise ValueError(
+                "El Actor solo procesa workbooks entregados en memoria vía SDK (`raw_workbook_b64` / KV Store)."
+            )
+        return {}
     try:
-        return pd.read_excel(io.BytesIO(raw_bytes), sheet_name=None, engine="openpyxl")
+        return pd.read_excel(io.BytesIO(raw_bytes_override), sheet_name=None, engine="openpyxl")
     except ImportError:
-        return _read_xlsx_sheets_stdlib(raw_bytes)
+        return _read_xlsx_sheets_stdlib(raw_bytes_override)
 
 
 def _topicos_from_dataframe(df_top: pd.DataFrame) -> dict[str, Any]:
@@ -256,27 +208,31 @@ def _col_letter(col_idx: int) -> str:
     return res
 
 
+def _row_to_sheet_xml(r_idx: int, row_vals: list[Any]) -> str:
+    """Serializa una fila del DataFrame en nodo `<row>` OpenXML."""
+    cells: list[str] = []
+    for c_idx, val in enumerate(row_vals, start=1):
+        ref = f"{_col_letter(c_idx)}{r_idx}"
+        if val is None or (isinstance(val, float) and math.isnan(val)):
+            continue
+        if r_idx > 1 and isinstance(val, (int, float, np.integer, np.floating)) and not isinstance(val, bool):
+            num = float(val)
+            if math.isfinite(num):
+                cells.append(f'<c r="{ref}"><v>{num}</v></c>')
+                continue
+        txt = escape(str(val))
+        cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{txt}</t></is></c>')
+    return f'<row r="{r_idx}">{"".join(cells)}</row>'
+
+
 def _df_to_sheet_xml(df: pd.DataFrame) -> str:
     """Serializa un DataFrame a XML de hoja OpenXML válido."""
-    rows_xml: list[str] = []
     headers = [str(c) for c in df.columns]
     all_rows = [headers] + df.values.tolist()
-
-    for r_idx, row_vals in enumerate(all_rows, start=1):
-        cells: list[str] = []
-        for c_idx, val in enumerate(row_vals, start=1):
-            ref = f"{_col_letter(c_idx)}{r_idx}"
-            if val is None or (isinstance(val, float) and math.isnan(val)):
-                continue
-            if r_idx > 1 and isinstance(val, (int, float, np.integer, np.floating)) and not isinstance(val, bool):
-                num = float(val)
-                if math.isfinite(num):
-                    cells.append(f'<c r="{ref}"><v>{num}</v></c>')
-                    continue
-            txt = escape(str(val))
-            cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{txt}</t></is></c>')
-        rows_xml.append(f'<row r="{r_idx}">{"".join(cells)}</row>')
-
+    rows_xml = [
+        _row_to_sheet_xml(r_idx, row_vals)
+        for r_idx, row_vals in enumerate(all_rows, start=1)
+    ]
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
@@ -286,16 +242,7 @@ def _df_to_sheet_xml(df: pd.DataFrame) -> str:
 
 
 def build_multisheet_xlsx_bytes(sheets: dict[str, pd.DataFrame]) -> bytes:
-    """Genera un archivo .xlsx multi-hoja usando openpyxl o fallback OpenXML puro."""
-    try:
-        buf = io.BytesIO()
-        with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-            for sheet_name, df in sheets.items():
-                df.to_excel(writer, sheet_name=sheet_name[:31], index=False)
-        return buf.getvalue()
-    except ImportError:
-        pass
-
+    """Genera un archivo `.xlsx` multi-hoja 100% en memoria con OpenXML."""
     buf = io.BytesIO()
     sheet_names = list(sheets.keys())
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -355,28 +302,70 @@ def build_multisheet_xlsx_bytes(sheets: dict[str, pd.DataFrame]) -> bytes:
 
 
 def _load_clean_dataframe(
-    dataset_limpio_source: str,
+    dataset_limpio_source: str = "",
     sdk_text: str | None = None,
     sdk_records: list[dict[str, Any]] | None = None,
 ) -> pd.DataFrame:
+    """Carga el dataset limpio exclusivamente desde registros o texto recibido vía SDK."""
+    del dataset_limpio_source
     if sdk_records is not None:
         return pd.DataFrame(sdk_records)
-    raw_text = sdk_text if sdk_text is not None else read_optional_source(
-        dataset_limpio_source,
-        "data/processed/dataset_limpio.csv",
-        "data/processed/terrascout_dataset_producto1.csv",
-        "outputs_campar/terrascout_dataset_producto1.csv",
-    )
-    if raw_text is None:
-        raise FileNotFoundError(
-            "No se encontró dataset_limpio.csv. Ejecutá primero APIFY ETL o pasá `dataset_limpio_url`."
+    if sdk_text is None:
+        raise ValueError(
+            "Falta `dataset_limpio_csv` o `records` en la entrada del SDK Apify."
         )
-    stripped = raw_text.lstrip()
+    stripped = sdk_text.lstrip()
     if stripped.startswith("[") or stripped.startswith("{"):
-        parsed = json.loads(raw_text)
+        parsed = json.loads(sdk_text)
         rows = parsed if isinstance(parsed, list) else parsed.get("items", [parsed])
         return pd.DataFrame(rows)
-    return pd.read_csv(io.StringIO(raw_text))
+    return pd.read_csv(io.StringIO(sdk_text))
+
+
+_UNIFIED_TEXT_COLS = (
+    "id_registro", "fecha_extraccion", "valle_corredor", "barrio_localidad",
+    "banda_superficie", "riesgo_ambiental", "titulo_publicacion",
+    "coordenadas_gmaps", "url_publicacion", "url_google_maps",
+)
+
+
+def _empty_unified(tipo: str, lot_base_cols: list[str]) -> dict[str, Any]:
+    """Inicializa una fila vacía con el esquema de `dashboard_consolidado`."""
+    row_u: dict[str, Any] = {c: None for c in lot_base_cols}
+    for txt_c in _UNIFIED_TEXT_COLS:
+        row_u[txt_c] = ""
+    row_u["es_oportunidad_p1"] = False
+    row_u["es_oportunidad_segmento"] = False
+    row_u["tipo_tabla"] = tipo
+    row_u["metrica_nombre"] = ""
+    row_u["metrica_cantidad"] = None
+    row_u["metrica_porcentaje"] = None
+    row_u["eda_pearson_m2"] = None
+    row_u["eda_spearman_m2"] = None
+    return row_u
+
+
+def _lot_row_to_unified(
+    lr: pd.Series,
+    df_cols: set[str],
+    lot_base_cols: list[str],
+) -> dict[str, Any]:
+    """Convierte una fila de lote en fila unificada sin bucles anidados."""
+    r_u = _empty_unified("lote", lot_base_cols)
+    for c in lot_base_cols:
+        if c not in df_cols:
+            continue
+        v = lr.get(c)
+        if pd.isna(v):
+            v = "" if isinstance(r_u[c], str) else (False if isinstance(r_u[c], bool) else None)
+        elif isinstance(v, (np.integer,)):
+            v = int(v)
+        elif isinstance(v, (np.floating,)):
+            v = float(v)
+        elif isinstance(v, (np.bool_, bool)):
+            v = bool(v)
+        r_u[c] = v
+    return r_u
 
 
 def run_eda_pipeline(
@@ -390,7 +379,8 @@ def run_eda_pipeline(
     sdk_records: list[dict[str, Any]] | None = None,
     sdk_workbook_bytes: bytes | None = None,
 ) -> dict[str, Any]:
-    """Ejecuta el EDA y construye `csv_1`, `csv_2`, `csv_3` y el `.xlsx` multi-hoja."""
+    """Ejecuta el EDA en memoria y construye `csv_1`, `csv_2`, `csv_3` y el `.xlsx` multi-hoja."""
+    del reviews_csv_source, topicos_json_source, topo_csv_source
     texts = sdk_texts or {}
     wb_sheets = (
         load_workbook_sheets(raw_workbook_source, raw_bytes_override=sdk_workbook_bytes)
@@ -425,11 +415,10 @@ def run_eda_pipeline(
     topo_centroids: dict[str, tuple[float, float]] = {}
     if "topo_csv_text" in texts:
         df_topo = pd.read_csv(io.StringIO(texts["topo_csv_text"]))
-    elif not topo_csv_source and "topografia" in wb_sheets:
+    elif "topografia" in wb_sheets:
         df_topo = wb_sheets["topografia"]
     else:
-        topo_text = read_optional_source(topo_csv_source, "data/aux_topografia_cordoba.csv")
-        df_topo = pd.read_csv(io.StringIO(topo_text)) if topo_text else None
+        df_topo = None
     if df_topo is not None:
         for _, tr in df_topo.iterrows():
             topo_centroids[str(tr["barrio_localidad"])] = (
@@ -676,14 +665,10 @@ def run_eda_pipeline(
 
     if "reviews_csv_text" in texts:
         df_rev = pd.read_csv(io.StringIO(texts["reviews_csv_text"]))
-    elif not reviews_csv_source and "reviews" in wb_sheets:
+    elif "reviews" in wb_sheets:
         df_rev = wb_sheets["reviews"]
     else:
-        reviews_text = read_optional_source(
-            reviews_csv_source,
-            "data/raw/google_maps_campings_reviews_raw.csv",
-        )
-        df_rev = pd.read_csv(io.StringIO(reviews_text)) if reviews_text else None
+        df_rev = None
 
     if df_rev is not None:
         total_rev = max(int(len(df_rev)), 1)
@@ -700,14 +685,10 @@ def run_eda_pipeline(
 
     if "topicos_json" in texts:
         top_data = json.loads(texts["topicos_json"])
-    elif not topicos_json_source and "topicos_nlp" in wb_sheets:
+    elif "topicos_nlp" in wb_sheets:
         top_data = _topicos_from_dataframe(wb_sheets["topicos_nlp"])
     else:
-        topicos_text = read_optional_source(
-            topicos_json_source,
-            "data/raw/topicos_nlp_real_raw.json",
-        )
-        top_data = json.loads(topicos_text) if topicos_text else None
+        top_data = None
 
     if top_data:
         quejas = (top_data.get("topics_quejas_gmaps") or {}).get("items", [])
@@ -752,44 +733,13 @@ def run_eda_pipeline(
         "metrica_porcentaje", "eda_pearson_m2", "eda_spearman_m2",
     ]
     unified_rows: list[dict[str, Any]] = []
-
-    def _empty_unified(tipo: str) -> dict[str, Any]:
-        row_u: dict[str, Any] = {c: None for c in lot_base_cols}
-        for txt_c in (
-            "id_registro", "fecha_extraccion", "valle_corredor", "barrio_localidad",
-            "banda_superficie", "riesgo_ambiental", "titulo_publicacion",
-            "coordenadas_gmaps", "url_publicacion", "url_google_maps",
-        ):
-            row_u[txt_c] = ""
-        row_u["es_oportunidad_p1"] = False
-        row_u["es_oportunidad_segmento"] = False
-        row_u["tipo_tabla"] = tipo
-        row_u["metrica_nombre"] = ""
-        row_u["metrica_cantidad"] = None
-        row_u["metrica_porcentaje"] = None
-        row_u["eda_pearson_m2"] = None
-        row_u["eda_spearman_m2"] = None
-        return row_u
-
+    df_cols = set(df.columns)
     for _, lr in df.iterrows():
-        r_u = _empty_unified("lote")
-        for c in lot_base_cols:
-            if c in df.columns:
-                v = lr.get(c)
-                if pd.isna(v):
-                    v = "" if isinstance(r_u[c], str) else (False if isinstance(r_u[c], bool) else None)
-                elif isinstance(v, (np.integer,)):
-                    v = int(v)
-                elif isinstance(v, (np.floating,)):
-                    v = float(v)
-                elif isinstance(v, (np.bool_, bool)):
-                    v = bool(v)
-                r_u[c] = v
-        unified_rows.append(r_u)
+        unified_rows.append(_lot_row_to_unified(lr, df_cols, lot_base_cols))
 
     summary_sections = {"voz_turista_estrellas", "topico_queja_gmaps", "infraestructura_lote"}
     for _, sr in df_csv3[df_csv3["seccion"].isin(summary_sections)].iterrows():
-        r_u = _empty_unified(str(sr["seccion"]))
+        r_u = _empty_unified(str(sr["seccion"]), lot_base_cols)
         r_u["id_registro"] = str(sr.get("id_registro") or "")
         r_u["valle_corredor"] = str(sr.get("valle_corredor") or "Todos")
         r_u["barrio_localidad"] = str(sr.get("barrio_localidad") or "Sierras de Córdoba")
@@ -801,7 +751,7 @@ def run_eda_pipeline(
 
     for _, er in df_csv2[df_csv2["bloque"] == "correlacion_features"].iterrows():
         var_name = str(er.get("variable_o_grupo") or "")
-        r_u = _empty_unified("eda_correlacion")
+        r_u = _empty_unified("eda_correlacion", lot_base_cols)
         r_u["id_registro"] = f"EDA-{var_name}"
         r_u["valle_corredor"] = "Todos"
         r_u["barrio_localidad"] = "Sierras de Córdoba"

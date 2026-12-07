@@ -1242,11 +1242,3 @@ def crawl_full_gmaps_campings(
     )
     return all_places, all_reviews, status
 
-
-if __name__ == "__main__":
-    result = scrape_all_real_campings()
-    print(f"Campings obtenidos: {result['total_campings']}")
-    print(f"Reseñas obtenidas: {result['total_reviews']}")
-    print(f"Estado GMaps: {result['gmaps_status']}")
-    if result["campings"]:
-        print("Primer camping:", json.dumps(result["campings"][0], ensure_ascii=False, indent=2))
